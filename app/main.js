@@ -121,6 +121,10 @@ const SOURCES = {
 const feedback = document.getElementById("feedback");
 const results = document.getElementById("results");
 const clearButton = document.getElementById("clear-button");
+// O mesmo script atende backlog.html e fila.html (Report de fila: só o quadro de aging, com
+// Falhas e a lista de TSKs). Cada página tem só os seus quadros; os listeners usam ?. para isso.
+const IS_FILA_PAGE = document.body?.dataset.page === "fila";
+const HAS_AGING = Boolean(document.getElementById("aging-section"));
 // Estado de cada campo de upload (ONLINE e NÃO AGENDADAS).
 const slots = Object.fromEntries(Object.keys(SOURCES).map((key) => [key, {
   key,
@@ -1128,6 +1132,13 @@ function renderBacklogByState(analysis) {
 }
 
 function renderAnalysis(fullAnalysis) {
+  if (IS_FILA_PAGE) {
+    renderBacklogAging(fullAnalysis);
+    results.classList.remove("hidden");
+    clearButton.classList.remove("hidden");
+    clearButton.classList.add("inline-flex");
+    return;
+  }
   renderTechnicianClosures(fullAnalysis);
   const analysis = getAnalysisView(fullAnalysis);
   const { labels } = analysis;
@@ -1266,7 +1277,7 @@ function renderAnalysis(fullAnalysis) {
   });
 
   renderBucketChart(fullAnalysis);
-  renderBacklogAging(fullAnalysis);
+  if (HAS_AGING) renderBacklogAging(fullAnalysis);
   results.classList.remove("hidden");
   clearButton.classList.remove("hidden");
   clearButton.classList.add("inline-flex");
@@ -1862,6 +1873,121 @@ async function copyBacklogAgingImage() {
   }
 }
 
+// Desenha o quadro Falhas (tipo de falha × contagem, com os filtros da tela) num canvas, no tema claro.
+function renderAgingFailuresImage(analysis) {
+  const colors = readThemeColors(["surface", "sunken", "line", "line-soft", "ink", "ink-2", "ink-3", "muted", "green-solid"]);
+  const font = getComputedStyle(document.body).fontFamily;
+  const aging = buildBacklogAging(analysis);
+  const tickets = (agingStaleOnly ? aging.stale : aging.sorted)
+    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(ticket.location));
+  const rows = agingFailureRows(tickets);
+  const fmt = (value) => value.toLocaleString("pt-BR");
+  const view = { all: "Todas", tneOne: "TNE 1", tneTwo: "TNE 2" }[currentAgingGroup];
+  const filters = [view];
+  if (currentAgingStates.size) {
+    const locationOrder = [...TECHNICIAN_LOCATION_ORDER, "Outros"];
+    filters.push([...currentAgingStates].sort((left, right) => locationOrder.indexOf(left) - locationOrder.indexOf(right)).join(", "));
+  }
+  if (agingStaleOnly) filters.push("Acima de 1 dia");
+  if (agingHide2G) filters.push("Sem 2G");
+  if (currentAgingPriorities.size) filters.push(BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).join(", "));
+
+  const nameWidth = 250;
+  const barWidth = 220;
+  const countWidth = 150;
+  const width = 22 + nameWidth + barWidth + countWidth + 22;
+  const headerHeight = 84;
+  const columnHeaderHeight = 34;
+  const rowHeight = 30;
+  const height = headerHeight + columnHeaderHeight + (rows.length + 1) * rowHeight + 1;
+  const scale = Math.max(2, window.devicePixelRatio || 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const context = canvas.getContext("2d");
+  context.scale(scale, scale);
+  context.fillStyle = colors.surface;
+  context.fillRect(0, 0, width, height);
+
+  const now = new Date();
+  context.textBaseline = "alphabetic";
+  context.textAlign = "left";
+  context.fillStyle = colors.ink;
+  context.font = `600 17px ${font}`;
+  context.fillText(`Falhas · ${fmt(tickets.length)} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}`, 22, 36);
+  context.fillStyle = colors.muted;
+  context.font = `12px ${font}`;
+  context.fillText(`${now.toLocaleDateString("pt-BR")} ${now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${filters.join(" · ")}`, 22, 58);
+
+  let y = headerHeight;
+  const countRight = width - 22;
+  context.fillStyle = colors.sunken;
+  context.fillRect(0, y, width, columnHeaderHeight);
+  context.fillStyle = colors.muted;
+  context.font = `600 11px ${font}`;
+  context.fillText("FALHAS", 22, y + 22);
+  context.textAlign = "right";
+  context.fillText("CONTAGEM DE NÚMERO", countRight, y + 22);
+  y += columnHeaderHeight;
+
+  const max = rows.length ? rows[0][1] || 1 : 1;
+  const fitText = (text, maxWidth) => {
+    if (context.measureText(text).width <= maxWidth) return text;
+    let cut = text;
+    while (cut.length > 1 && context.measureText(`${cut}…`).width > maxWidth) cut = cut.slice(0, -1);
+    return `${cut}…`;
+  };
+  for (const [failure, count] of rows) {
+    context.fillStyle = colors["line-soft"];
+    context.fillRect(0, y, width, 1);
+    const baseline = y + 20;
+    context.textAlign = "left";
+    context.fillStyle = failure === AGING_NO_FAILURE ? colors.muted : colors["ink-2"];
+    context.font = `13px ${font}`;
+    context.fillText(fitText(failure, nameWidth - 12), 22, baseline);
+    context.fillStyle = colors["green-solid"];
+    context.globalAlpha = 0.75;
+    context.fillRect(22 + nameWidth, y + 11, Math.max(3, Math.round((count / max) * barWidth)), 8);
+    context.globalAlpha = 1;
+    context.textAlign = "right";
+    context.fillStyle = colors.ink;
+    context.font = `600 13px ${font}`;
+    context.fillText(fmt(count), countRight, baseline);
+    y += rowHeight;
+  }
+  context.fillStyle = colors.sunken;
+  context.fillRect(0, y, width, rowHeight);
+  context.fillStyle = colors.line;
+  context.fillRect(0, y, width, 1);
+  context.fillStyle = colors.ink;
+  context.font = `600 13px ${font}`;
+  context.textAlign = "left";
+  context.fillText("Total Geral", 22, y + 20);
+  context.textAlign = "right";
+  context.fillText(fmt(tickets.length), countRight, y + 20);
+
+  context.strokeStyle = colors.line;
+  context.strokeRect(0.5, 0.5, width - 1, height - 1);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Falha ao gerar imagem"))), "image/png"));
+}
+
+async function copyAgingFailuresImage() {
+  if (!currentAnalysis) return;
+  const imagePromise = renderAgingFailuresImage(currentAnalysis);
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Clipboard indisponível");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": imagePromise })]);
+    showFeedback("Report de falhas copiado como imagem.", "success");
+  } catch {
+    try {
+      downloadBlob(await imagePromise, "falhas-backlog.png");
+      showFeedback("O navegador não permite copiar a imagem; o report de falhas foi baixado como PNG.", "success");
+    } catch {
+      showFeedback("Não foi possível gerar a imagem do report de falhas.");
+    }
+  }
+}
+
 // Visão do aging: Todas, TNE 1 (AL, BA, PI, SE) ou TNE 2 (CE, PB, PE, RN), pelo estado do CM.
 const AGING_GROUP_LOCATIONS = { tneOne: TNE_ONE_TECHNICIAN_LOCATIONS, tneTwo: TNE_TWO_TECHNICIAN_LOCATIONS };
 function matchesAgingGroup(ticket) {
@@ -2383,6 +2509,7 @@ function clearAnalysis() {
   clearButton.classList.add("hidden");
   clearButton.classList.remove("inline-flex");
   hideFeedback();
+  if (IS_FILA_PAGE) return;
   // Campos manuais desativados em backlog.html:
   // document.getElementById("entrants-input").value = "";
   // document.getElementById("backlog-input").value = "";
@@ -2420,10 +2547,10 @@ for (const slot of Object.values(slots)) {
     loadFile(slot, event.dataTransfer.files[0]);
   });
 }
-document.getElementById("technician-sort").addEventListener("change", () => {
+document.getElementById("technician-sort")?.addEventListener("change", () => {
   if (currentAnalysis) renderTechnicianClosures(currentAnalysis);
 });
-document.getElementById("technician-groups-toggle").addEventListener("click", (event) => {
+document.getElementById("technician-groups-toggle")?.addEventListener("click", (event) => {
   const button = event.currentTarget;
   button.setAttribute("aria-pressed", button.getAttribute("aria-pressed") !== "true");
   if (currentAnalysis) {
@@ -2469,19 +2596,19 @@ async function useGenesisBase(file, fromShared = false) {
     return false;
   }
 }
-document.getElementById("aging-hide-2g-button").addEventListener("click", () => {
+document.getElementById("aging-hide-2g-button")?.addEventListener("click", () => {
   if (agingHide2G) {
     agingHide2G = false;
   } else if (genesisBase || currentAnalysis?.backlogTickets.some((ticket) => ticket.neType)) {
     // Com a coluna "Tipo de NE" na planilha, o Genesis só completa as TSKs sem tipo.
     agingHide2G = true;
   } else {
-    genesisBaseInput.click();
+    genesisBaseInput?.click();
     return;
   }
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
 });
-genesisBaseInput.addEventListener("change", async () => {
+genesisBaseInput?.addEventListener("change", async () => {
   const file = genesisBaseInput.files?.[0];
   genesisBaseInput.value = "";
   if (!file) return;
@@ -2494,7 +2621,7 @@ genesisBaseInput.addEventListener("change", async () => {
   const storedGenesis = loadSharedFile(GENESIS_BASE_KEY);
   if (storedGenesis) useGenesisBase(storedGenesis, true);
 }
-document.getElementById("aging-stale-only-button").addEventListener("click", () => {
+document.getElementById("aging-stale-only-button")?.addEventListener("click", () => {
   agingStaleOnly = !agingStaleOnly;
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
 });
@@ -2507,15 +2634,15 @@ for (const button of document.querySelectorAll("[data-aging-priority]")) {
     if (currentAnalysis) renderBacklogAging(currentAnalysis);
   });
 }
-document.getElementById("aging-failures-button").addEventListener("click", () => {
+document.getElementById("aging-failures-button")?.addEventListener("click", () => {
   agingShowFailures = !agingShowFailures;
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
 });
-document.getElementById("aging-sort").addEventListener("change", (event) => {
+document.getElementById("aging-sort")?.addEventListener("change", (event) => {
   currentAgingSort = ["cm", "failure"].includes(event.target.value) ? event.target.value : "days";
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
 });
-document.getElementById("aging-state-filter").addEventListener("change", (event) => {
+document.getElementById("aging-state-filter")?.addEventListener("change", (event) => {
   if (event.target.value === "__multi__") return;
   currentAgingStates = new Set(event.target.value ? [event.target.value] : []);
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
@@ -2534,19 +2661,19 @@ function selectAgingState(state, additive) {
   document.querySelector(`#aging-pivot-rows [data-aging-state="${CSS.escape(state)}"]`)?.focus({ preventScroll: true });
 }
 const agingPivotRows = document.getElementById("aging-pivot-rows");
-agingPivotRows.addEventListener("click", (event) => {
+agingPivotRows?.addEventListener("click", (event) => {
   const row = event.target.closest("[data-aging-state]");
   if (!row || Date.now() - agingContextToggleAt < 600) return;
   selectAgingState(row.dataset.agingState, event.ctrlKey || event.metaKey);
 });
-agingPivotRows.addEventListener("contextmenu", (event) => {
+agingPivotRows?.addEventListener("contextmenu", (event) => {
   const row = event.target.closest("[data-aging-state]");
   if (!row || !event.ctrlKey) return;
   event.preventDefault();
   agingContextToggleAt = Date.now();
   selectAgingState(row.dataset.agingState, true);
 });
-agingPivotRows.addEventListener("keydown", (event) => {
+agingPivotRows?.addEventListener("keydown", (event) => {
   const row = event.target.closest("[data-aging-state]");
   if (!row || (event.key !== "Enter" && event.key !== " ")) return;
   event.preventDefault();
@@ -2560,16 +2687,17 @@ for (const card of document.querySelectorAll(".view-card")) {
       .scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "start" });
   });
 }
-document.getElementById("copy-summary-button").addEventListener("click", copyBacklogSummary);
+document.getElementById("copy-summary-button")?.addEventListener("click", copyBacklogSummary);
 // Consulta já ao abrir: o pedido de acesso à rede local aparece agora, e não no meio da cópia.
 fetchGenesisNeDownCount();
-document.getElementById("copy-chart-button").addEventListener("click", copyGroupShareImage);
-document.getElementById("export-technicians-button").addEventListener("click", exportTechniciansByRegion);
-document.getElementById("copy-backlog-state-image-button").addEventListener("click", copyBacklogByStateImage);
-document.getElementById("export-backlog-state-button").addEventListener("click", exportBacklogTsksByState);
-document.getElementById("export-aging-button").addEventListener("click", exportBacklogAging);
-document.getElementById("export-aging-failures-button").addEventListener("click", exportAgingFailures);
-document.getElementById("copy-aging-report-button").addEventListener("click", copyBacklogAgingImage);
+document.getElementById("copy-chart-button")?.addEventListener("click", copyGroupShareImage);
+document.getElementById("export-technicians-button")?.addEventListener("click", exportTechniciansByRegion);
+document.getElementById("copy-backlog-state-image-button")?.addEventListener("click", copyBacklogByStateImage);
+document.getElementById("export-backlog-state-button")?.addEventListener("click", exportBacklogTsksByState);
+document.getElementById("export-aging-button")?.addEventListener("click", exportBacklogAging);
+document.getElementById("export-aging-failures-button")?.addEventListener("click", exportAgingFailures);
+document.getElementById("copy-aging-failures-button")?.addEventListener("click", copyAgingFailuresImage);
+document.getElementById("copy-aging-report-button")?.addEventListener("click", copyBacklogAgingImage);
 clearButton.addEventListener("click", () => clearAnalysis());
 // Planilhas guardadas na sessão: a ONLINE pode vir da Análise de técnicos ou dos Chamados repetidos;
 // a NÃO AGENDADAS, dos Chamados repetidos.
