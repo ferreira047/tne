@@ -1873,121 +1873,6 @@ async function copyBacklogAgingImage() {
   }
 }
 
-// Desenha o quadro Falhas (tipo de falha × contagem, com os filtros da tela) num canvas, no tema claro.
-function renderAgingFailuresImage(analysis) {
-  const colors = readThemeColors(["surface", "sunken", "line", "line-soft", "ink", "ink-2", "ink-3", "muted", "green-solid"]);
-  const font = getComputedStyle(document.body).fontFamily;
-  const aging = buildBacklogAging(analysis);
-  const tickets = (agingStaleOnly ? aging.stale : aging.sorted)
-    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(ticket.location));
-  const rows = agingFailureRows(tickets);
-  const fmt = (value) => value.toLocaleString("pt-BR");
-  const view = { all: "Todas", tneOne: "TNE 1", tneTwo: "TNE 2" }[currentAgingGroup];
-  const filters = [view];
-  if (currentAgingStates.size) {
-    const locationOrder = [...TECHNICIAN_LOCATION_ORDER, "Outros"];
-    filters.push([...currentAgingStates].sort((left, right) => locationOrder.indexOf(left) - locationOrder.indexOf(right)).join(", "));
-  }
-  if (agingStaleOnly) filters.push("Acima de 1 dia");
-  if (agingHide2G) filters.push("Sem 2G");
-  if (currentAgingPriorities.size) filters.push(BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).join(", "));
-
-  const nameWidth = 250;
-  const barWidth = 220;
-  const countWidth = 150;
-  const width = 22 + nameWidth + barWidth + countWidth + 22;
-  const headerHeight = 84;
-  const columnHeaderHeight = 34;
-  const rowHeight = 30;
-  const height = headerHeight + columnHeaderHeight + (rows.length + 1) * rowHeight + 1;
-  const scale = Math.max(2, window.devicePixelRatio || 1);
-  const canvas = document.createElement("canvas");
-  canvas.width = width * scale;
-  canvas.height = height * scale;
-  const context = canvas.getContext("2d");
-  context.scale(scale, scale);
-  context.fillStyle = colors.surface;
-  context.fillRect(0, 0, width, height);
-
-  const now = new Date();
-  context.textBaseline = "alphabetic";
-  context.textAlign = "left";
-  context.fillStyle = colors.ink;
-  context.font = `600 17px ${font}`;
-  context.fillText(`Falhas · ${fmt(tickets.length)} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}`, 22, 36);
-  context.fillStyle = colors.muted;
-  context.font = `12px ${font}`;
-  context.fillText(`${now.toLocaleDateString("pt-BR")} ${now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })} · ${filters.join(" · ")}`, 22, 58);
-
-  let y = headerHeight;
-  const countRight = width - 22;
-  context.fillStyle = colors.sunken;
-  context.fillRect(0, y, width, columnHeaderHeight);
-  context.fillStyle = colors.muted;
-  context.font = `600 11px ${font}`;
-  context.fillText("FALHAS", 22, y + 22);
-  context.textAlign = "right";
-  context.fillText("CONTAGEM DE NÚMERO", countRight, y + 22);
-  y += columnHeaderHeight;
-
-  const max = rows.length ? rows[0][1] || 1 : 1;
-  const fitText = (text, maxWidth) => {
-    if (context.measureText(text).width <= maxWidth) return text;
-    let cut = text;
-    while (cut.length > 1 && context.measureText(`${cut}…`).width > maxWidth) cut = cut.slice(0, -1);
-    return `${cut}…`;
-  };
-  for (const [failure, count] of rows) {
-    context.fillStyle = colors["line-soft"];
-    context.fillRect(0, y, width, 1);
-    const baseline = y + 20;
-    context.textAlign = "left";
-    context.fillStyle = failure === AGING_NO_FAILURE ? colors.muted : colors["ink-2"];
-    context.font = `13px ${font}`;
-    context.fillText(fitText(failure, nameWidth - 12), 22, baseline);
-    context.fillStyle = colors["green-solid"];
-    context.globalAlpha = 0.75;
-    context.fillRect(22 + nameWidth, y + 11, Math.max(3, Math.round((count / max) * barWidth)), 8);
-    context.globalAlpha = 1;
-    context.textAlign = "right";
-    context.fillStyle = colors.ink;
-    context.font = `600 13px ${font}`;
-    context.fillText(fmt(count), countRight, baseline);
-    y += rowHeight;
-  }
-  context.fillStyle = colors.sunken;
-  context.fillRect(0, y, width, rowHeight);
-  context.fillStyle = colors.line;
-  context.fillRect(0, y, width, 1);
-  context.fillStyle = colors.ink;
-  context.font = `600 13px ${font}`;
-  context.textAlign = "left";
-  context.fillText("Total Geral", 22, y + 20);
-  context.textAlign = "right";
-  context.fillText(fmt(tickets.length), countRight, y + 20);
-
-  context.strokeStyle = colors.line;
-  context.strokeRect(0.5, 0.5, width - 1, height - 1);
-  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Falha ao gerar imagem"))), "image/png"));
-}
-
-async function copyAgingFailuresImage() {
-  if (!currentAnalysis) return;
-  const imagePromise = renderAgingFailuresImage(currentAnalysis);
-  try {
-    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Clipboard indisponível");
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": imagePromise })]);
-    showFeedback("Report de falhas copiado como imagem.", "success");
-  } catch {
-    try {
-      downloadBlob(await imagePromise, "falhas-backlog.png");
-      showFeedback("O navegador não permite copiar a imagem; o report de falhas foi baixado como PNG.", "success");
-    } catch {
-      showFeedback("Não foi possível gerar a imagem do report de falhas.");
-    }
-  }
-}
-
 // Visão do aging: Todas, TNE 1 (AL, BA, PI, SE) ou TNE 2 (CE, PB, PE, RN), pelo estado do CM.
 const AGING_GROUP_LOCATIONS = { tneOne: TNE_ONE_TECHNICIAN_LOCATIONS, tneTwo: TNE_TWO_TECHNICIAN_LOCATIONS };
 function matchesAgingGroup(ticket) {
@@ -2180,6 +2065,112 @@ function renderBacklogAging(analysis) {
   }));
 }
 
+// Último quadro Falhas desenhado na tela (linhas, total e descrição), para o "Copiar parcial".
+let lastAgingFailures = null;
+
+// Desenha o quadro "Falhas" (todas as linhas, sem a rolagem da tela) num canvas, para colar no report.
+function renderAgingFailuresImage({ rows, total, description }) {
+  const colors = readThemeColors(["surface", "sunken", "line", "line-soft", "ink", "ink-2", "muted", "green-solid"]);
+  const font = getComputedStyle(document.body).fontFamily;
+  const fmt = (value) => value.toLocaleString("pt-BR");
+  const width = 640;
+  const nameWidth = 230;
+  const countX = width - 22;
+  const barX = 22 + nameWidth;
+  const barMax = countX - 70 - barX;
+  const headerHeight = 84;
+  const columnHeaderHeight = 34;
+  const rowHeight = 32;
+  const allRows = [...rows.map(([failure, count]) => ({ failure, count })), { failure: "Total Geral", count: total, isTotal: true }];
+  const height = headerHeight + columnHeaderHeight + allRows.length * rowHeight + 1;
+  const scale = Math.max(2, window.devicePixelRatio || 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const context = canvas.getContext("2d");
+  context.scale(scale, scale);
+  context.fillStyle = colors.surface;
+  context.fillRect(0, 0, width, height);
+
+  const now = new Date();
+  context.textBaseline = "alphabetic";
+  context.textAlign = "left";
+  context.fillStyle = colors.ink;
+  context.font = `600 17px ${font}`;
+  context.fillText("Falhas", 22, 36);
+  context.fillStyle = colors.muted;
+  context.font = `12px ${font}`;
+  context.fillText(`${now.toLocaleDateString("pt-BR")} ${now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`, 22, 56);
+  context.fillText(description.replace(/ \(coluna Tipo da Falha\), da maior contagem para a menor\.$/, "."), 22, 72);
+
+  let y = headerHeight;
+  context.fillStyle = colors.sunken;
+  context.fillRect(0, y, width, columnHeaderHeight);
+  context.fillStyle = colors.muted;
+  context.font = `600 11px ${font}`;
+  context.fillText("FALHAS", 22, y + 22);
+  context.textAlign = "right";
+  context.fillText("CONTAGEM DE NÚMERO", countX, y + 22);
+  y += columnHeaderHeight;
+
+  const max = rows[0]?.[1] || 1;
+  const fitText = (text, maxWidth) => {
+    if (context.measureText(text).width <= maxWidth) return text;
+    let cut = text;
+    while (cut.length && context.measureText(`${cut}…`).width > maxWidth) cut = cut.slice(0, -1);
+    return `${cut}…`;
+  };
+  for (const row of allRows) {
+    if (row.isTotal) {
+      context.fillStyle = colors.sunken;
+      context.fillRect(0, y, width, rowHeight);
+      context.fillStyle = colors.line;
+    } else {
+      context.fillStyle = colors["line-soft"];
+    }
+    context.fillRect(0, y, width, 1);
+    const baseline = y + 21;
+    context.textAlign = "left";
+    context.fillStyle = row.isTotal ? colors.ink : row.failure === AGING_NO_FAILURE ? colors.muted : colors["ink-2"];
+    context.font = `${row.isTotal ? "600 " : ""}13px ${font}`;
+    context.fillText(fitText(row.failure, nameWidth - 12), 22, baseline);
+    if (!row.isTotal) {
+      context.globalAlpha = 0.7;
+      context.fillStyle = colors["green-solid"];
+      context.fillRect(barX, y + 12, Math.max(barMax * 0.02, Math.round((row.count / max) * barMax)), 8);
+      context.globalAlpha = 1;
+    }
+    context.textAlign = "right";
+    context.fillStyle = colors.ink;
+    context.font = `600 13px ${font}`;
+    context.fillText(fmt(row.count), countX, baseline);
+    y += rowHeight;
+  }
+  context.strokeStyle = colors.line;
+  context.strokeRect(0.5, 0.5, width - 1, height - 1);
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Falha ao gerar imagem"))), "image/png"));
+}
+
+async function copyAgingFailuresImage() {
+  if (!lastAgingFailures?.rows.length) {
+    showFeedback("Não há falhas na lista para copiar.", "warning");
+    return;
+  }
+  const imagePromise = renderAgingFailuresImage(lastAgingFailures);
+  try {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Clipboard indisponível");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": imagePromise })]);
+    showFeedback("Parcial de falhas copiado como imagem.", "success");
+  } catch {
+    try {
+      downloadBlob(await imagePromise, "falhas-backlog.png");
+      showFeedback("O navegador não permite copiar a imagem; o quadro de falhas foi baixado como PNG.", "success");
+    } catch {
+      showFeedback("Não foi possível gerar a imagem do quadro de falhas.");
+    }
+  }
+}
+
 // Quadro "Falhas" (botão Falhas): as TSKs da lista, com os mesmos filtros, por tipo de falha.
 function renderAgingFailures(tickets, scope, make, fmt) {
   document.getElementById("aging-failures-button").setAttribute("aria-pressed", String(agingShowFailures));
@@ -2187,8 +2178,9 @@ function renderAgingFailures(tickets, scope, make, fmt) {
   if (!agingShowFailures) return;
   const rows = agingFailureRows(tickets);
   const what = agingStaleOnly ? "TSKs paradas há mais de 1 dia" : "TSKs do backlog";
-  document.getElementById("aging-failures-description").textContent =
-    `${fmt(tickets.length)} ${what}${scope ? ` ${scope}` : ""} por tipo de falha (coluna Tipo da Falha), da maior contagem para a menor.`;
+  const description = `${fmt(tickets.length)} ${what}${scope ? ` ${scope}` : ""} por tipo de falha (coluna Tipo da Falha), da maior contagem para a menor.`;
+  document.getElementById("aging-failures-description").textContent = description;
+  lastAgingFailures = { rows, total: tickets.length, description };
   const body = document.getElementById("aging-failures-rows");
   const foot = document.getElementById("aging-failures-foot");
   if (!rows.length) {
