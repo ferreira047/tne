@@ -1707,15 +1707,18 @@ function renderStatusByStateImage(analysis) {
   return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Falha ao gerar imagem"))), "image/png"));
 }
 
-async function exportStatusByStateImage() {
+// A cópia é pedida já no clique, com a imagem como promessa, para o navegador não perder o gesto do usuário.
+async function copyStatusByStateImage() {
   if (!currentAnalysis) return;
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    showFeedback("Este navegador não permite copiar imagens para a área de transferência.");
+    return;
+  }
   try {
-    const blob = await renderStatusByStateImage(currentAnalysis);
-    const groupSlug = { all: "todas", technician: "fila-tecnica", commandCenter: "centralizado" }[currentStateGroup];
-    downloadBlob(blob, `encerradas-canceladas-pendencias-${groupSlug}-${new Date().toISOString().slice(0, 10)}.png`);
-    showFeedback("Imagem de encerradas, canceladas e pendenciamentos por estado baixada.", "success");
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": renderStatusByStateImage(currentAnalysis) })]);
+    showFeedback("Parcial de encerradas, canceladas e pendenciamentos copiado como imagem. Cole com Ctrl+V.", "success");
   } catch {
-    showFeedback("Não foi possível gerar a imagem do quadro.");
+    showFeedback("Não foi possível copiar a imagem. Verifique a permissão de área de transferência do navegador.");
   }
 }
 
@@ -2775,7 +2778,7 @@ fetchGenesisNeDownCount();
 document.getElementById("copy-chart-button")?.addEventListener("click", copyGroupShareImage);
 document.getElementById("export-technicians-button")?.addEventListener("click", exportTechniciansByRegion);
 document.getElementById("copy-backlog-state-image-button")?.addEventListener("click", copyBacklogByStateImage);
-document.getElementById("export-state-status-image-button")?.addEventListener("click", exportStatusByStateImage);
+document.getElementById("copy-state-status-image-button")?.addEventListener("click", copyStatusByStateImage);
 document.getElementById("export-backlog-state-button")?.addEventListener("click", exportBacklogTsksByState);
 document.getElementById("export-aging-button")?.addEventListener("click", exportBacklogAging);
 document.getElementById("export-aging-failures-button")?.addEventListener("click", exportAgingFailures);
