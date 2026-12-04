@@ -1638,6 +1638,99 @@ async function copyGroupShareImage() {
 
 const BACKLOG_GROUP_LABELS = { all: "Todas", technician: "Fila técnica", commandCenter: "Centralizado" };
 
+// Desenha o quadro "Encerradas, canceladas e pendenciamentos por estado" (grupo selecionado) num canvas.
+function renderStatusByStateImage(analysis) {
+  const colors = readThemeColors(["surface", "sunken", "line", "line-soft", "ink", "ink-4", "muted", "green", "orange"]);
+  const font = getComputedStyle(document.body).fontFamily;
+  const stateCounts = analysis.statusCountsByState[currentStateGroup];
+  const sumOf = (key) => stateCounts.reduce((total, item) => total + item[key], 0);
+  const rows = [...stateCounts, { location: "Total", completed: sumOf("completed"), cancelled: sumOf("cancelled"), pending: sumOf("pending"), isTotal: true }];
+  const width = 440;
+  const headerHeight = 96;
+  const columnHeaderHeight = 34;
+  const rowHeight = 34;
+  const height = headerHeight + columnHeaderHeight + rows.length * rowHeight + 1;
+  const scale = Math.max(2, window.devicePixelRatio || 1);
+  const canvas = document.createElement("canvas");
+  canvas.width = width * scale;
+  canvas.height = height * scale;
+  const context = canvas.getContext("2d");
+  context.scale(scale, scale);
+
+  context.fillStyle = colors.surface;
+  context.fillRect(0, 0, width, height);
+
+  const now = new Date();
+  context.textBaseline = "alphabetic";
+  context.textAlign = "left";
+  context.fillStyle = colors.ink;
+  context.font = `600 17px ${font}`;
+  context.fillText("Encerradas, canceladas e pendenciamentos", 22, 38);
+  context.fillStyle = colors.muted;
+  context.font = `12px ${font}`;
+  context.fillText(`${now.toLocaleDateString("pt-BR")} ${now.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`, 22, 60);
+  context.fillText(`Por estado do CM · ${BACKLOG_GROUP_LABELS[currentStateGroup]}`, 22, 78);
+
+  const columns = [
+    { label: "ESTADO", x: 22, align: "left" },
+    { key: "completed", label: "ENCERR.", x: width - 162, align: "right", color: colors.green },
+    { key: "cancelled", label: "CANC.", x: width - 92, align: "right", color: colors.orange },
+    { key: "pending", label: "PEND.", x: width - 22, align: "right", color: colors.orange }
+  ];
+  let y = headerHeight;
+  context.fillStyle = colors.sunken;
+  context.fillRect(0, y, width, columnHeaderHeight);
+  context.fillStyle = colors.muted;
+  context.font = `600 11px ${font}`;
+  for (const column of columns) {
+    context.textAlign = column.align;
+    context.fillText(column.label, column.x, y + 22);
+  }
+  y += columnHeaderHeight;
+
+  for (const row of rows) {
+    if (row.isTotal) {
+      context.fillStyle = colors.sunken;
+      context.fillRect(0, y, width, rowHeight);
+      context.fillStyle = colors.line;
+    } else {
+      context.fillStyle = colors["line-soft"];
+    }
+    context.fillRect(0, y, width, 1);
+    const baseline = y + 22;
+    context.textAlign = "left";
+    context.fillStyle = row.isTotal ? colors.ink : colors["ink-4"];
+    context.font = `${row.isTotal ? "600 " : ""}13px ${font}`;
+    context.fillText(row.location, 22, baseline);
+    context.font = `600 13px ${font}`;
+    for (const column of columns.slice(1)) {
+      context.textAlign = "right";
+      context.fillStyle = column.color;
+      context.fillText(row[column.key].toLocaleString("pt-BR"), column.x, baseline);
+    }
+    y += rowHeight;
+  }
+  context.strokeStyle = colors.line;
+  context.strokeRect(0.5, 0.5, width - 1, height - 1);
+
+  return new Promise((resolve, reject) => canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error("Falha ao gerar imagem"))), "image/png"));
+}
+
+// A cópia é pedida já no clique, com a imagem como promessa, para o navegador não perder o gesto do usuário.
+async function copyStatusByStateImage() {
+  if (!currentAnalysis) return;
+  if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
+    showFeedback("Este navegador não permite copiar imagens para a área de transferência.");
+    return;
+  }
+  try {
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": renderStatusByStateImage(currentAnalysis) })]);
+    showFeedback("Parcial de encerradas, canceladas e pendenciamentos copiado como imagem. Cole com Ctrl+V.", "success");
+  } catch {
+    showFeedback("Não foi possível copiar a imagem. Verifique a permissão de área de transferência do navegador.");
+  }
+}
+
 // Desenha o quadro "Backlog por estado" (grupo selecionado) num canvas, para colar no report.
 function renderBacklogByStateImage(analysis) {
   const colors = readThemeColors(["surface", "sunken", "line", "line-soft", "ink", "ink-3", "ink-4", "muted"]);
@@ -2697,6 +2790,7 @@ fetchGenesisNeDownCount();
 document.getElementById("copy-chart-button")?.addEventListener("click", copyGroupShareImage);
 document.getElementById("export-technicians-button")?.addEventListener("click", exportTechniciansByRegion);
 document.getElementById("copy-backlog-state-image-button")?.addEventListener("click", copyBacklogByStateImage);
+document.getElementById("copy-state-status-image-button")?.addEventListener("click", copyStatusByStateImage);
 document.getElementById("export-backlog-state-button")?.addEventListener("click", exportBacklogTsksByState);
 document.getElementById("export-aging-button")?.addEventListener("click", exportBacklogAging);
 document.getElementById("export-aging-failures-button")?.addEventListener("click", exportAgingFailures);
