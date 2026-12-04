@@ -16,6 +16,8 @@ Tudo roda no navegador: a planilha não é enviada a nenhum servidor.
 
 O **Aging das TSKs em backlog** fica numa página própria, o **Report de fila** (`fila.html`, botão "Report de fila" no menu de páginas), que usa as mesmas planilhas ONLINE e NÃO AGENDADAS (já anexadas no Report Backlog, vêm junto na mesma aba do navegador). Ele mostra o tempo desde a Criação do NTT (coluna AS) até agora, nas mesmas faixas do Report Genesis (<1d, 1d a 3d, 3d a 5d, 5d a 10d, >10d), por estado do CM, com filtro Todas / Fila técnica / Centralizado. Embaixo, a lista de todo o backlog (com o NE ID, pela coluna NE ID ou, se vazia, END_ID, e a prioridade P1 a P5 da coluna GI), da mais antiga para a mais recente; o botão **Acima de 1 dia**, ao lado de Exportar aging, deixa só as TSKs paradas há mais de 1 dia. Os botões de prioridade (P1 a P5 e Sem prior.), ao lado, filtram o quadro todo (contagem, tabela, lista e exportação); dá para ligar mais de um, e com nenhum ligado valem todas. A lista também é filtrável por estado (no seletor ou clicando no estado do quadro; Ctrl/Cmd + clique junta mais de um estado, e clicar de novo no estado volta a mostrar todos); A lista tem a coluna Tipo de falha (coluna "Tipo da Falha"; "Sistema Irradiante" aparece como **VSWR**) e o Ordenar tem a opção **Por tipo de falha** (tipos mais frequentes primeiro). O botão **Falhas** mostra na tela, abaixo do quadro, a mesma contagem por tipo de falha (com os filtros da lista e Total Geral); nele, **Exportar falhas** baixa `falhas-backlog-....xlsx` com a aba "Falhas" (a dinâmica) e a aba "TSKs" (as TSKs da lista, agrupadas pelo tipo de falha), e **Copiar parcial** copia o quadro Falhas (todas as linhas) como imagem (tema claro; baixa em PNG se o navegador não deixar copiar). **Exportar aging** baixa o quadro, a aba "Falhas" (contagem por tipo de falha, maior primeiro, com Total Geral) e a lista exibida em Excel.
 
+A página **B2B** (`b2b.html`, botão "B2B" no menu, abaixo de Report de fila) é o mesmo Report de fila, só com os chamados B2B em fila: aqueles cujo Grupo criador (coluna DJ) contém **ISOC**, **SERVICOS FIXO** ou **PREMIUM CLASS** (sem diferenciar acento e caixa). Tem o mesmo aging por estado, Falhas, lista, filtros, exportações (`aging-b2b-....xlsx`, `falhas-b2b-....xlsx`) e cópia como imagem. As planilhas exportadas (aqui e no Report de fila) trazem também a coluna "Grupo criador".
+
 É preciso estar conectado à internet, porque o Tailwind CSS e a biblioteca SheetJS (leitura e geração de Excel) são carregados por CDN.
 
 ## Login
@@ -157,6 +159,7 @@ Se o layout da planilha mudar, ajuste as constantes no início de `app/main.js` 
 login.html           Tela de login
 backlog.html         Report Backlog TNE
 fila.html            Report de fila TNE (aging do backlog, falhas e lista de TSKs; usa o app/main.js)
+b2b.html             Report B2B TNE (Report de fila só com Grupo criador ISOC / SERVICOS FIXO / PREMIUM CLASS)
 repetidos.html       Chamados Repetidos TNE (planilhas ONLINE e NÃO AGENDADAS)
 genesis.html         Report Genesis TNE (Painel Online do Genesis por responsável e aging)
 index.html           Análise Diária de Técnicos TNE
