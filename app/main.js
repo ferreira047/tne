@@ -161,6 +161,52 @@ let currentAgingStates = new Set();
 let agingContextToggleAt = 0;
 // Botão "Só mais de 1 dia": a lista mostra só as TSKs paradas há mais de 1 dia.
 let agingStaleOnly = false;
+// Botão "Por ANF": o quadro de aging (e a lista, o filtro e as exportações) passa de estado para ANF.
+let agingByAnf = false;
+// ANF de cada CM TNE (coluna AK), pelo polo do CM: "TNE-BA-FSA01-..." → BA-FSA01 → ANF 75.
+// Mapa do documento Fila_Tecnicos_TNE (RCE01 vale para todas as variações: RCE01, RCE03, CAA04...).
+// Polos fora do documento, pelo DDD (a ANF segue o DDD): BA-JEE01 (Jequié) 73, PI-TSA01 (Teresina) 86,
+// PI-FLO01 (Floriano) 89. CM com "ANFnn" no nome (TNE-BA-ANF71-PREV) usa esse número.
+const TNE_ANF_BY_CLUSTER = {
+  "BA-SDR01": 71,
+  "BA-EUS01": 73, "BA-ITB01": 73, "BA-TAF01": 73, "BA-JEE01": 73,
+  "BA-JUO01": 74,
+  "BA-FSA01": 75, "BA-PAF01": 75, "BA-SEB01": 75, "BA-SNJ01": 75,
+  "BA-BES01": 77, "BA-GNB01": 77, "BA-VCA01": 77,
+  "SE-AJU01": 79,
+  "PE-PREV": 81, "PE-RCE01": 81, "PE-CRU01": 81, "PE-PLS01": 81,
+  "AL-MCO01": 82, "AL-AIR01": 82,
+  "PB-POS01": 83, "PB-JPA01": 83, "PB-CGE01": 83,
+  "RN-ACU01": 84, "RN-MRO01": 84, "RN-NTL01": 84,
+  "CE-CTS01": 85, "CE-FLA01": 85,
+  "PI-TSA01": 86,
+  "PE-ACV01": 87, "PE-PTA01": 87, "PE-SGI01": 87,
+  "CE-IAU01": 88, "CE-JNE01": 88, "CE-QXA01": 88, "CE-SOL01": 88,
+  "PI-FLO01": 89
+};
+// Estados com uma ANF só: qualquer outro polo do estado (ex.: RN-PFR01, AL-PREV) fica nela.
+const TNE_ANF_BY_STATE = { SE: 79, AL: 82, PB: 83, RN: 84 };
+const AGING_NO_ANF = "Sem ANF";
+function anfOfCm(cm) {
+  const text = String(cm ?? "").toUpperCase().replace(/\s+/g, "");
+  const match = text.match(/^TNE-([A-Z]{2})-([A-Z0-9]+)/);
+  if (!match) return "Outros";
+  const embedded = text.match(/ANF(\d{2})/);
+  if (embedded) return `ANF ${embedded[1]}`;
+  const anf = TNE_ANF_BY_CLUSTER[`${match[1]}-${match[2]}`] || TNE_ANF_BY_STATE[match[1]];
+  return anf ? `ANF ${anf}` : AGING_NO_ANF;
+}
+// Linha do quadro de aging em que a TSK entra: estado do CM ou, com "Por ANF", a ANF.
+const agingKeyOf = (ticket) => (agingByAnf ? ticket.anf : ticket.location);
+const agingKeyName = () => (agingByAnf ? "ANF" : "Estado");
+function agingKeyOrder(left, right) {
+  if (!agingByAnf) {
+    const order = [...TECHNICIAN_LOCATION_ORDER, "Outros"];
+    return order.indexOf(left) - order.indexOf(right);
+  }
+  const rank = (key) => (key.startsWith("ANF ") ? Number(key.slice(4)) : key === AGING_NO_ANF ? 1000 : 1001);
+  return rank(left) - rank(right);
+}
 // Botões de prioridade do quadro de aging (vazio = todas; vários podem ficar ligados).
 let currentAgingPriorities = new Set();
 // Ordenação da lista do aging: "days" (mais antiga primeiro) ou "cm" (CM A–Z, depois mais antiga).
@@ -688,7 +734,8 @@ function analyzeSelectedSheet() {
         site: String(row[neIdIndex] ?? "").trim() || String(row[endIdIndex] ?? "").trim(),
         neType: neTypeIndex >= 0 ? String(row[neTypeIndex] ?? "").trim() : "",
         failureType: failureTypeIndex >= 0 ? failureTypeName(row[failureTypeIndex]) : "",
-        creatorGroup: String(row[creatorRuleIndex] ?? "").trim()
+        creatorGroup: String(row[creatorRuleIndex] ?? "").trim(),
+        anf: anfOfCm(stateCm)
       });
     }
     entrantsBySource[slot.key] = countTickets(sourceRows.filter((row) => isCreatedToday(row[nttCreatedIndex])));
@@ -1880,6 +1927,7 @@ function renderBacklogAgingImage(analysis) {
   const filters = [view];
   if (agingStaleOnly) filters.push("Acima de 1 dia");
   if (agingHide2G) filters.push("Sem 2G");
+  if (agingByAnf) filters.push("Por ANF");
   if (currentAgingPriorities.size) filters.push(BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).join(", "));
   const percent = aging.tickets.length ? Math.round((aging.stale.length / aging.tickets.length) * 100) : 0;
 
@@ -1922,7 +1970,7 @@ function renderBacklogAgingImage(analysis) {
   context.fillRect(0, y, width, columnHeaderHeight);
   context.fillStyle = colors.muted;
   context.font = `600 11px ${font}`;
-  context.fillText("ESTADO", 22, y + 22);
+  context.fillText(agingKeyName().toUpperCase(), 22, y + 22);
   context.textAlign = "right";
   [...columns, "Total"].forEach((label, index) => context.fillText(label.toUpperCase(), stateWidth + (index + 1) * valueWidth, y + 22));
   y += columnHeaderHeight;
@@ -2000,14 +2048,14 @@ function buildBacklogAging(analysis, now = new Date()) {
   const columns = agingColumns();
   for (const ticket of tickets) {
     if (!ticket.aging || !columns.includes(ticket.aging)) continue;
-    if (!byLocation.has(ticket.location)) byLocation.set(ticket.location, emptyCounts());
-    for (const counts of [byLocation.get(ticket.location), total]) {
+    const key = agingKeyOf(ticket);
+    if (!byLocation.has(key)) byLocation.set(key, emptyCounts());
+    for (const counts of [byLocation.get(key), total]) {
       counts[ticket.aging] += 1;
       counts.total += 1;
     }
   }
-  const locationOrder = [...TECHNICIAN_LOCATION_ORDER, "Outros"];
-  const rows = [...byLocation].sort(([left], [right]) => locationOrder.indexOf(left) - locationOrder.indexOf(right));
+  const rows = [...byLocation].sort(([left], [right]) => agingKeyOrder(left, right));
   const sorted = [...tickets].sort((left, right) => (right.days ?? -1) - (left.days ?? -1));
   const stale = sorted.filter((ticket) => ticket.days !== null && ticket.days >= BACKLOG_STALE_DAYS);
   return { now, tickets, sorted, rows, total, stale, noDate: tickets.filter((ticket) => !ticket.aging).length };
@@ -2039,7 +2087,7 @@ function renderBacklogAging(analysis) {
   noDate.classList.toggle("hidden", !aging.noDate);
 
   const headRow = make("tr");
-  headRow.append(make("th", "px-5 py-2.5 font-semibold", "Estado"));
+  headRow.append(make("th", "px-5 py-2.5 font-semibold", agingKeyName()));
   const columns = agingColumns();
   for (const label of [...columns, "Total"]) headRow.append(make("th", "whitespace-nowrap px-3 py-2.5 text-right font-semibold", label));
   document.getElementById("aging-pivot-head").replaceChildren(headRow);
@@ -2050,7 +2098,8 @@ function renderBacklogAging(analysis) {
       row.dataset.agingState = label;
       row.tabIndex = 0;
       row.setAttribute("aria-selected", String(selected));
-      row.title = "Clique para ver as TSKs paradas deste estado; Ctrl + clique para juntar mais de um estado";
+      row.title = agingByAnf ? "Clique para ver as TSKs desta ANF; Ctrl + clique para juntar mais de uma ANF"
+        : "Clique para ver as TSKs paradas deste estado; Ctrl + clique para juntar mais de um estado";
     }
     const labelCell = make(isTotal ? "th" : "td", `px-5 py-2.5 ${isTotal || selected ? "font-semibold text-[color:var(--ink)]" : "text-[color:var(--ink-4)]"}`, label);
     if (selected) labelCell.style.boxShadow = "inset 3px 0 0 var(--green)";
@@ -2082,6 +2131,7 @@ function renderBacklogAging(analysis) {
   const staleOnlyButton = document.getElementById("aging-stale-only-button");
   staleOnlyButton.setAttribute("aria-pressed", String(agingStaleOnly));
   document.getElementById("aging-hide-2g-button").setAttribute("aria-pressed", String(agingHide2G));
+  document.getElementById("aging-anf-button")?.setAttribute("aria-pressed", String(agingByAnf));
   const info2G = document.getElementById("aging-2g-info");
   if (agingHide2G) {
     const removed = analysis.backlogTickets
@@ -2101,9 +2151,8 @@ function renderBacklogAging(analysis) {
   // Filtro por estado: opções com os estados que têm TSK na lista; vários estados escolhidos
   // (Ctrl + clique no quadro) aparecem numa opção só.
   const staleByLocation = new Map();
-  for (const ticket of listTickets) staleByLocation.set(ticket.location, (staleByLocation.get(ticket.location) || 0) + 1);
-  const locationOrder = [...TECHNICIAN_LOCATION_ORDER, "Outros"];
-  const byOrder = (left, right) => locationOrder.indexOf(left) - locationOrder.indexOf(right);
+  for (const ticket of listTickets) staleByLocation.set(agingKeyOf(ticket), (staleByLocation.get(agingKeyOf(ticket)) || 0) + 1);
+  const byOrder = agingKeyOrder;
   const selectedStates = [...currentAgingStates].sort(byOrder);
   const stateFilter = document.getElementById("aging-state-filter");
   const option = (value, text) => {
@@ -2113,12 +2162,16 @@ function renderBacklogAging(analysis) {
   };
   const optionLocations = [...new Set([...staleByLocation.keys(), ...(selectedStates.length === 1 ? selectedStates : [])])].sort(byOrder);
   stateFilter.replaceChildren(
-    option("", `Todos os estados (${fmt(listTickets.length)})`),
-    ...(selectedStates.length > 1 ? [option("__multi__", `${selectedStates.length} estados: ${selectedStates.join(", ")}`)] : []),
+    option("", `${agingByAnf ? "Todas as ANFs" : "Todos os estados"} (${fmt(listTickets.length)})`),
+    ...(selectedStates.length > 1 ? [option("__multi__", `${selectedStates.length} ${agingByAnf ? "ANFs" : "estados"}: ${selectedStates.join(", ")}`)] : []),
     ...optionLocations.map((location) => option(location, `${location} (${fmt(staleByLocation.get(location) || 0)})`))
   );
   stateFilter.value = selectedStates.length > 1 ? "__multi__" : (selectedStates[0] || "");
-  const stale = sortAgingList(listTickets.filter((ticket) => !currentAgingStates.size || currentAgingStates.has(ticket.location)));
+  const stateFilterLabel = document.getElementById("aging-state-filter-label");
+  if (stateFilterLabel) stateFilterLabel.textContent = agingKeyName();
+  const listKeyHead = document.getElementById("aging-list-key-head");
+  if (listKeyHead) listKeyHead.textContent = agingKeyName();
+  const stale = sortAgingList(listTickets.filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket))));
   document.getElementById("aging-sort").value = currentAgingSort;
   const orderText = { cm: "ordenadas por CM", failure: "agrupadas por tipo de falha" }[currentAgingSort] || "da mais antiga para a mais recente";
   const selectedPriorities = BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority));
@@ -2128,7 +2181,7 @@ function renderBacklogAging(analysis) {
   ].filter(Boolean).join(" ");
   document.getElementById("aging-stale-description").textContent = scope
     ? `${fmt(stale.length)} TSKs ${scope}, ${orderText}.`
-    : `${orderText.charAt(0).toUpperCase()}${orderText.slice(1)}. Clique num estado do quadro para filtrar (Ctrl + clique para mais de um).`;
+    : `${orderText.charAt(0).toUpperCase()}${orderText.slice(1)}. Clique ${agingByAnf ? "numa ANF" : "num estado"} do quadro para filtrar (Ctrl + clique para mais de ${agingByAnf ? "uma" : "um"}).`;
 
   renderAgingFailures(stale, scope, make, fmt);
 
@@ -2155,7 +2208,7 @@ function renderBacklogAging(analysis) {
     row.append(
       textCell(ticket.tsk, "font-semibold text-[color:var(--ink)] sm:pl-5"),
       textCell(ticket.site, "text-[color:var(--ink-2)]"),
-      textCell(ticket.location, "text-[color:var(--ink-4)]"),
+      textCell(agingKeyOf(ticket), "text-[color:var(--ink-4)]", agingByAnf ? `${ticket.anf} · ${ticket.location}` : ticket.location),
       textCell(ticket.cm, "text-[color:var(--ink-4)]", [ticket.cm, ticket.bucket].filter(Boolean).join(" · ")),
       textCell(ticket.failureType, "text-[color:var(--ink-2)]"),
       textCell(ticket.status, "hidden text-[color:var(--ink-4)] lg:table-cell"),
@@ -2330,7 +2383,7 @@ function agingExportData() {
     return null;
   }
   const listed = (agingStaleOnly ? aging.stale : aging.sorted)
-    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(ticket.location));
+    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket)));
   return { aging, listed };
 }
 
@@ -2351,7 +2404,7 @@ function agingFailureSheet(tickets) {
 // Aba com a lista de TSKs do aging (uma linha por TSK).
 function agingTicketsSheet(tickets) {
   const sheet = XLSX.utils.aoa_to_sheet([
-    ["TSK", "NE ID", "Estado", "Planilha", "Grupo", "Bucket", "CM", "Tipo da falha", "Status", "Prioridade", "Criação do NTT", "Parada há", "Dias", "Aging", "Grupo criador"],
+    ["TSK", "NE ID", "Estado", "Planilha", "Grupo", "Bucket", "CM", "Tipo da falha", "Status", "Prioridade", "Criação do NTT", "Parada há", "Dias", "Aging", "Grupo criador", "ANF"],
     ...tickets.map((ticket) => [
       ticket.tsk,
       ticket.site,
@@ -2367,11 +2420,12 @@ function agingTicketsSheet(tickets) {
       ticket.days === null ? "" : formatStaleTime(ticket.days),
       ticket.days === null ? "" : Math.round(ticket.days * 10) / 10,
       ticket.aging || "Sem data",
-      ticket.creatorGroup || ""
+      ticket.creatorGroup || "",
+      ticket.anf
     ])
   ]);
-  sheet["!cols"] = [16, 18, 22, 14, 14, 40, 24, 26, 14, 10, 20, 12, 8, 16, 34].map((wch) => ({ wch }));
-  sheet["!autofilter"] = { ref: `A1:O${tickets.length + 1}` };
+  sheet["!cols"] = [16, 18, 22, 14, 14, 40, 24, 26, 14, 10, 20, 12, 8, 16, 34, 10].map((wch) => ({ wch }));
+  sheet["!autofilter"] = { ref: `A1:P${tickets.length + 1}` };
   return sheet;
 }
 
@@ -2379,9 +2433,9 @@ function agingTicketsSheet(tickets) {
 function agingExportSuffix() {
   const groupSuffix = { all: "todas", tneOne: "tne-1", tneTwo: "tne-2" }[currentAgingGroup];
   const stateSuffix = currentAgingStates.size === 1 ? `-${normalizeText([...currentAgingStates][0]).replace(/\s+/g, "-")}`
-    : currentAgingStates.size > 1 ? `-${currentAgingStates.size}-estados` : "";
+    : currentAgingStates.size > 1 ? `-${currentAgingStates.size}-${agingByAnf ? "anfs" : "estados"}` : "";
   const listSuffix = `${agingStaleOnly ? "-mais-de-1-dia" : ""}${currentAgingPriorities.size ? `-${BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).map((priority) => normalizeText(priority).replace(/\s+/g, "-")).join("-")}` : ""}${agingHide2G ? "-sem-2g" : ""}`;
-  return `${groupSuffix}${stateSuffix}${listSuffix}-${new Date().toISOString().slice(0, 10)}`;
+  return `${groupSuffix}${agingByAnf ? "-por-anf" : ""}${stateSuffix}${listSuffix}-${new Date().toISOString().slice(0, 10)}`;
 }
 
 function exportBacklogAging() {
@@ -2392,12 +2446,12 @@ function exportBacklogAging() {
   const workbook = XLSX.utils.book_new();
   const columns = agingColumns();
   const pivotSheet = XLSX.utils.aoa_to_sheet([
-    ["Estado", ...columns, "Total"],
+    [agingKeyName(), ...columns, "Total"],
     ...aging.rows.map(([location, counts]) => [location, ...columns.map((label) => counts[label]), counts.total]),
     ["Total", ...columns.map((label) => aging.total[label]), aging.total.total]
   ]);
   pivotSheet["!cols"] = [22, ...columns.map(() => 14), 10].map((wch) => ({ wch }));
-  XLSX.utils.book_append_sheet(workbook, pivotSheet, "Aging por estado");
+  XLSX.utils.book_append_sheet(workbook, pivotSheet, agingByAnf ? "Aging por ANF" : "Aging por estado");
   XLSX.utils.book_append_sheet(workbook, agingFailureSheet(stale), "Falhas");
   XLSX.utils.book_append_sheet(workbook, agingTicketsSheet(stale), agingStaleOnly ? "Mais de 1 dia" : "Backlog");
   XLSX.writeFile(workbook, `aging-${IS_B2B_PAGE ? "b2b" : "backlog"}-${agingExportSuffix()}.xlsx`);
@@ -2670,7 +2724,9 @@ for (const button of document.querySelectorAll("[data-backlog-group]")) {
 for (const button of document.querySelectorAll("[data-aging-group]")) {
   button.addEventListener("click", () => {
     currentAgingGroup = button.dataset.agingGroup;
-    if (currentAgingGroup !== "all") {
+    if (agingByAnf) {
+      currentAgingStates = new Set();
+    } else if (currentAgingGroup !== "all") {
       for (const state of [...currentAgingStates]) if (!AGING_GROUP_LOCATIONS[currentAgingGroup].has(state)) currentAgingStates.delete(state);
     }
     if (currentAnalysis) renderBacklogAging(currentAnalysis);
@@ -2718,6 +2774,12 @@ genesisBaseInput?.addEventListener("change", async () => {
   const storedGenesis = loadSharedFile(GENESIS_BASE_KEY);
   if (storedGenesis) useGenesisBase(storedGenesis, true);
 }
+// "Por ANF": troca o quadro de estado para ANF (com os CMs); a seleção de linhas recomeça.
+document.getElementById("aging-anf-button")?.addEventListener("click", () => {
+  agingByAnf = !agingByAnf;
+  currentAgingStates = new Set();
+  if (currentAnalysis) renderBacklogAging(currentAnalysis);
+});
 document.getElementById("aging-stale-only-button")?.addEventListener("click", () => {
   agingStaleOnly = !agingStaleOnly;
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
