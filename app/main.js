@@ -2392,7 +2392,9 @@ function agingExportData() {
     return null;
   }
   const listed = (agingStaleOnly ? aging.stale : aging.sorted)
-    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket)));
+    .filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket)))
+    // Falha clicada no quadro "Falhas": a planilha leva só as TSKs dela, como a lista na tela.
+    .filter((ticket) => !currentAgingFailure || agingFailureOf(ticket) === currentAgingFailure);
   return { aging, listed };
 }
 
@@ -2443,7 +2445,7 @@ function agingExportSuffix() {
   const groupSuffix = { all: "todas", tneOne: "tne-1", tneTwo: "tne-2" }[currentAgingGroup];
   const stateSuffix = currentAgingStates.size === 1 ? `-${normalizeText([...currentAgingStates][0]).replace(/\s+/g, "-")}`
     : currentAgingStates.size > 1 ? `-${currentAgingStates.size}-${agingByAnf ? "anfs" : "estados"}` : "";
-  const listSuffix = `${agingStaleOnly ? "-mais-de-1-dia" : ""}${currentAgingPriorities.size ? `-${BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).map((priority) => normalizeText(priority).replace(/\s+/g, "-")).join("-")}` : ""}${agingHide2G ? "-sem-2g" : ""}`;
+  const listSuffix = `${agingStaleOnly ? "-mais-de-1-dia" : ""}${currentAgingPriorities.size ? `-${BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority)).map((priority) => normalizeText(priority).replace(/\s+/g, "-")).join("-")}` : ""}${agingHide2G ? "-sem-2g" : ""}${currentAgingFailure ? `-${normalizeText(currentAgingFailure).replace(/\s+/g, "-")}` : ""}`;
   return `${groupSuffix}${agingByAnf ? "-por-anf" : ""}${stateSuffix}${listSuffix}-${new Date().toISOString().slice(0, 10)}`;
 }
 
@@ -2464,7 +2466,7 @@ function exportBacklogAging() {
   XLSX.utils.book_append_sheet(workbook, agingFailureSheet(stale), "Falhas");
   XLSX.utils.book_append_sheet(workbook, agingTicketsSheet(stale), agingStaleOnly ? "Mais de 1 dia" : "Backlog");
   XLSX.writeFile(workbook, `aging-${IS_B2B_PAGE ? "b2b" : "backlog"}-${agingExportSuffix()}.xlsx`);
-  showFeedback(`Aging exportado: ${stale.length.toLocaleString("pt-BR")} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}.`, "success");
+  showFeedback(`Aging exportado: ${stale.length.toLocaleString("pt-BR")} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}${currentAgingFailure ? ` com falha ${currentAgingFailure}` : ""}.`, "success");
 }
 
 // Botão "Exportar falhas" (quadro Falhas): a dinâmica por tipo de falha e as TSKs da lista,
@@ -2481,7 +2483,7 @@ function exportAgingFailures() {
   XLSX.utils.book_append_sheet(workbook, agingFailureSheet(tickets), "Falhas");
   XLSX.utils.book_append_sheet(workbook, agingTicketsSheet(tickets), "TSKs");
   XLSX.writeFile(workbook, `falhas-${IS_B2B_PAGE ? "b2b" : "backlog"}-${agingExportSuffix()}.xlsx`);
-  showFeedback(`Falhas exportadas: ${tickets.length.toLocaleString("pt-BR")} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}.`, "success");
+  showFeedback(`Falhas exportadas: ${tickets.length.toLocaleString("pt-BR")} TSKs ${agingStaleOnly ? "paradas há mais de 1 dia" : "em backlog"}${currentAgingFailure ? ` com falha ${currentAgingFailure}` : ""}.`, "success");
 }
 
 // Planilha com as TSKs do backlog (grupo selecionado): aba "Todas" e uma aba por estado.
