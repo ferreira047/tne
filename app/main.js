@@ -734,6 +734,7 @@ function analyzeSelectedSheet() {
         priority: String(row[priorityIndex] ?? "").trim(),
         createdAt: String(row[nttCreatedIndex] ?? "").trim(),
         site: String(row[neIdIndex] ?? "").trim() || String(row[endIdIndex] ?? "").trim(),
+        endId: endIdIndex >= 0 ? String(row[endIdIndex] ?? "").trim() : "",
         neType: neTypeIndex >= 0 ? String(row[neTypeIndex] ?? "").trim() : "",
         failureType: failureTypeIndex >= 0 ? failureTypeName(row[failureTypeIndex]) : "",
         creatorGroup: String(row[creatorRuleIndex] ?? "").trim(),
@@ -2195,7 +2196,7 @@ function renderBacklogAging(analysis) {
     const row = make("tr");
     const what = agingStaleOnly ? "Nenhuma TSK parada há mais de 1 dia" : "Nenhuma TSK em backlog";
     const cell = make("td", "px-5 py-6 text-center text-sm text-[color:var(--muted)]", listScope ? `${what} ${listScope}.` : `${what} neste grupo.`);
-    cell.colSpan = 11;
+    cell.colSpan = 12;
     row.append(cell);
     staleRows.replaceChildren(row);
     return;
@@ -2213,6 +2214,7 @@ function renderBacklogAging(analysis) {
     row.append(
       textCell(ticket.tsk, "font-semibold text-[color:var(--ink)] sm:pl-5"),
       textCell(ticket.site, "text-[color:var(--ink-2)]"),
+      textCell(ticket.endId, "text-[color:var(--ink-2)]"),
       textCell(agingKeyOf(ticket), "text-[color:var(--ink-4)]", agingByAnf ? `${ticket.anf} · ${ticket.location}` : ticket.location),
       textCell(ticket.cm, "text-[color:var(--ink-4)]", [ticket.cm, ticket.bucket].filter(Boolean).join(" · ")),
       textCell(ticket.failureType, "text-[color:var(--ink-2)]"),
@@ -2415,10 +2417,11 @@ function agingFailureSheet(tickets) {
 // Aba com a lista de TSKs do aging (uma linha por TSK).
 function agingTicketsSheet(tickets) {
   const sheet = XLSX.utils.aoa_to_sheet([
-    ["TSK", "NE ID", "Estado", "Planilha", "Grupo", "Bucket", "CM", "Tipo da falha", "Status", "Prioridade", "Criação do NTT", "Parada há", "Dias", "Aging", "Grupo criador", "ANF"],
+    ["TSK", "NE ID", "END ID", "Estado", "Planilha", "Grupo", "Bucket", "CM", "Tipo da falha", "Status", "Prioridade", "Criação do NTT", "Parada há", "Dias", "Aging", "Grupo criador", "ANF"],
     ...tickets.map((ticket) => [
       ticket.tsk,
       ticket.site,
+      ticket.endId || "",
       ticket.location,
       ticket.source,
       ticket.group === "technician" ? "Fila técnica" : "Centralizado",
@@ -2435,8 +2438,8 @@ function agingTicketsSheet(tickets) {
       ticket.anf
     ])
   ]);
-  sheet["!cols"] = [16, 18, 22, 14, 14, 40, 24, 26, 14, 10, 20, 12, 8, 16, 34, 10].map((wch) => ({ wch }));
-  sheet["!autofilter"] = { ref: `A1:P${tickets.length + 1}` };
+  sheet["!cols"] = [16, 18, 18, 22, 14, 14, 40, 24, 26, 14, 10, 20, 12, 8, 16, 34, 10].map((wch) => ({ wch }));
+  sheet["!autofilter"] = { ref: `A1:Q${tickets.length + 1}` };
   return sheet;
 }
 
