@@ -221,6 +221,8 @@ const failureTypeName = (value) => {
 };
 // Botão "Falhas" do aging: mostra na tela a contagem por tipo de falha (a aba Falhas do Exportar aging).
 let agingShowFailures = false;
+// Tipo de falha clicado no quadro "Falhas": a lista de baixo mostra só as TSKs dele (null = todas).
+let currentAgingFailure = null;
 // Contagem por tipo de falha, da maior para a menor ("Sem tipo" no fim): [[tipo, quantidade], ...].
 function agingFailureRows(tickets) {
   const counts = new Map();
@@ -2171,7 +2173,9 @@ function renderBacklogAging(analysis) {
   if (stateFilterLabel) stateFilterLabel.textContent = agingKeyName();
   const listKeyHead = document.getElementById("aging-list-key-head");
   if (listKeyHead) listKeyHead.textContent = agingKeyName();
-  const stale = sortAgingList(listTickets.filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket))));
+  const byState = sortAgingList(listTickets.filter((ticket) => !currentAgingStates.size || currentAgingStates.has(agingKeyOf(ticket))));
+  if (!agingShowFailures || (currentAgingFailure && !byState.some((ticket) => agingFailureOf(ticket) === currentAgingFailure))) currentAgingFailure = null;
+  const stale = currentAgingFailure ? byState.filter((ticket) => agingFailureOf(ticket) === currentAgingFailure) : byState;
   document.getElementById("aging-sort").value = currentAgingSort;
   const orderText = { cm: "ordenadas por CM", failure: "agrupadas por tipo de falha" }[currentAgingSort] || "da mais antiga para a mais recente";
   const selectedPriorities = BACKLOG_PRIORITIES.filter((priority) => currentAgingPriorities.has(priority));
@@ -2179,17 +2183,18 @@ function renderBacklogAging(analysis) {
     selectedStates.length ? `em ${selectedStates.join(", ")}` : "",
     selectedPriorities.length ? `com ${selectedPriorities.join(", ")}` : ""
   ].filter(Boolean).join(" ");
-  document.getElementById("aging-stale-description").textContent = scope
-    ? `${fmt(stale.length)} TSKs ${scope}, ${orderText}.`
+  const listScope = [scope, currentAgingFailure ? `com falha ${currentAgingFailure}` : ""].filter(Boolean).join(" ");
+  document.getElementById("aging-stale-description").textContent = listScope
+    ? `${fmt(stale.length)} TSKs ${listScope}, ${orderText}.${currentAgingFailure ? " Clique de novo na falha para ver todas." : ""}`
     : `${orderText.charAt(0).toUpperCase()}${orderText.slice(1)}. Clique ${agingByAnf ? "numa ANF" : "num estado"} do quadro para filtrar (Ctrl + clique para mais de ${agingByAnf ? "uma" : "um"}).`;
 
-  renderAgingFailures(stale, scope, make, fmt);
+  renderAgingFailures(byState, scope, make, fmt);
 
   const staleRows = document.getElementById("aging-stale-rows");
   if (!stale.length) {
     const row = make("tr");
     const what = agingStaleOnly ? "Nenhuma TSK parada há mais de 1 dia" : "Nenhuma TSK em backlog";
-    const cell = make("td", "px-5 py-6 text-center text-sm text-[color:var(--muted)]", scope ? `${what} ${scope}.` : `${what} neste grupo.`);
+    const cell = make("td", "px-5 py-6 text-center text-sm text-[color:var(--muted)]", listScope ? `${what} ${listScope}.` : `${what} neste grupo.`);
     cell.colSpan = 11;
     row.append(cell);
     staleRows.replaceChildren(row);
@@ -2336,7 +2341,7 @@ function renderAgingFailures(tickets, scope, make, fmt) {
   const rows = agingFailureRows(tickets);
   const what = agingStaleOnly ? "TSKs paradas há mais de 1 dia" : "TSKs do backlog";
   const description = `${fmt(tickets.length)} ${what}${scope ? ` ${scope}` : ""} por tipo de falha (coluna Tipo da Falha), da maior contagem para a menor.`;
-  document.getElementById("aging-failures-description").textContent = description;
+  document.getElementById("aging-failures-description").textContent = `${description} Clique numa falha para ver as TSKs dela na lista abaixo.`;
   lastAgingFailures = { rows, total: tickets.length, description };
   const body = document.getElementById("aging-failures-rows");
   const foot = document.getElementById("aging-failures-foot");
@@ -2351,9 +2356,13 @@ function renderAgingFailures(tickets, scope, make, fmt) {
   }
   const max = rows[0][1] || 1;
   body.replaceChildren(...rows.map(([failure, count]) => {
-    const row = make("tr", "hover:bg-[color:var(--hover)]");
-    const name = make("td", `truncate px-3 py-2 sm:pl-5 ${failure === AGING_NO_FAILURE ? "text-[color:var(--muted)]" : "text-[color:var(--ink-2)]"}`, failure);
-    name.title = failure;
+    const selected = failure === currentAgingFailure;
+    const row = make("tr", `cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--ring)] ${selected ? "bg-[color:var(--green-soft)]" : "hover:bg-[color:var(--hover)]"}`);
+    row.dataset.agingFailure = failure;
+    row.tabIndex = 0;
+    row.setAttribute("aria-pressed", String(selected));
+    const name = make("td", `truncate px-3 py-2 sm:pl-5 ${selected ? "font-semibold text-[color:var(--green)]" : failure === AGING_NO_FAILURE ? "text-[color:var(--muted)]" : "text-[color:var(--ink-2)]"}`, failure);
+    name.title = `${failure} — clique para ver as TSKs desta falha`;
     const barCell = make("td", "px-3 py-2");
     const bar = make("div", "h-2 rounded-sm bg-[color:var(--green-solid)] opacity-70");
     bar.style.width = `${Math.max(2, Math.round((count / max) * 100))}%`;
@@ -2653,6 +2662,7 @@ function clearAnalysis() {
   currentStateGroup = "all";
   currentAgingGroup = "all";
   currentAgingStates = new Set();
+  currentAgingFailure = null;
   agingStaleOnly = false;
   currentAgingPriorities = new Set();
   setView("completed");
@@ -2796,6 +2806,25 @@ for (const button of document.querySelectorAll("[data-aging-priority]")) {
 document.getElementById("aging-failures-button")?.addEventListener("click", () => {
   agingShowFailures = !agingShowFailures;
   if (currentAnalysis) renderBacklogAging(currentAnalysis);
+});
+// Clique numa falha do quadro "Falhas": a lista de baixo mostra só as TSKs dela (clicar de novo volta a todas).
+function selectAgingFailure(failure) {
+  currentAgingFailure = currentAgingFailure === failure ? null : failure;
+  if (!currentAnalysis) return;
+  renderBacklogAging(currentAnalysis);
+  document.querySelector(`#aging-failures-rows [data-aging-failure="${CSS.escape(failure)}"]`)?.focus({ preventScroll: true });
+  if (currentAgingFailure) document.getElementById("aging-list-title")?.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+const agingFailuresRows = document.getElementById("aging-failures-rows");
+agingFailuresRows?.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-aging-failure]");
+  if (row) selectAgingFailure(row.dataset.agingFailure);
+});
+agingFailuresRows?.addEventListener("keydown", (event) => {
+  const row = event.target.closest("[data-aging-failure]");
+  if (!row || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  selectAgingFailure(row.dataset.agingFailure);
 });
 document.getElementById("aging-sort")?.addEventListener("change", (event) => {
   currentAgingSort = ["cm", "failure"].includes(event.target.value) ? event.target.value : "days";
