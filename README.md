@@ -18,6 +18,8 @@ O **Aging das TSKs em backlog** fica numa página própria, o **Report de fila**
 
 O botão **Por ANF** (ao lado de Sem 2G, no Report de fila e no B2B) troca as linhas do quadro de estado para ANF. A ANF sai do polo do CM (coluna AK), pelo mapa do documento Fila_Tecnicos_TNE: BA SDR01 71; EUS01/ITB01/TAF01 73; JUO01 74; FSA01/PAF01/SEB01/SNJ01 75; BES01/GNB01/VCA01 77; SE AJU01 79; PE PREV/RCE01 (todas as variações)/CRU01/PLS01 81; AL MCO01/AIR01 82; PB POS01/JPA01/CGE01 83; RN ACU01/MRO01/NTL01 84; CE CTS01/FLA01 85; PE ACV01/PTA01/SGI01 87; CE IAU01/JNE01/QXA01/SOL01 88. Fora do documento, pelo DDD: BA JEE01 73, PI TSA01 86, PI FLO01 89; em SE, AL, PB e RN qualquer outro polo fica na ANF única do estado; CM com "ANFnn" no nome usa esse número. CM sem mapa fica em "Sem ANF"; CM vazio ou de outra regional, em Outros. Com Por ANF, a lista, o filtro, a exportação (aba "Aging por ANF") e o Copiar report seguem as ANFs; as planilhas de TSKs têm a coluna ANF.
 
+A página **Executor** (`executor.html`, botão "Executor" ao lado de Análise de técnicos) mostra quem encerrou as TSKs: as concluídas e canceladas de Planta Interna - Manutenção Corretiva (as mesmas linhas do report de encerradas) contadas pelo Usuário Executor (coluna FX; o nome e a matrícula saem de "TLP-T3749379-NOME(T3749379)"). Clicar num executor filtra a lista de TSKs (Ctrl/Cmd + clique junta mais de um), os botões Todas / Concluídas / Canceladas filtram o status e **Exportar executores** baixa a contagem e a lista em Excel. Só os logins de `AUTH_PAGE_USERS` em `app/auth.js` veem o botão e abrem a página (os outros voltam para a página inicial).
+
 A página **B2B** (`b2b.html`, botão "B2B" no menu, abaixo de Report de fila) é o mesmo Report de fila, só com os chamados B2B em fila: aqueles com o Grupo criador (coluna DJ) **ISOC SERVICOS FIXO PREMIUM CLASS** (nome exato, sem diferenciar acento e caixa; os outros grupos ISOC, como Monitoração Acesso, não entram). Tem o mesmo aging por estado, Falhas, lista, filtros, exportações (`aging-b2b-....xlsx`, `falhas-b2b-....xlsx`) e cópia como imagem. As planilhas exportadas (aqui e no Report de fila) trazem também a coluna "Grupo criador".
 
 É preciso estar conectado à internet, porque o Tailwind CSS e a biblioteca SheetJS (leitura e geração de Excel) são carregados por CDN.
@@ -160,6 +162,7 @@ Se o layout da planilha mudar, ajuste as constantes no início de `app/main.js` 
 ```
 login.html           Tela de login
 backlog.html         Report Backlog TNE
+executor.html        Executores TNE (quem encerrou as TSKs; só para os logins de AUTH_PAGE_USERS)
 fila.html            Report de fila TNE (aging do backlog, falhas e lista de TSKs; usa o app/main.js)
 b2b.html             Report B2B TNE (Report de fila só com Grupo criador ISOC SERVICOS FIXO PREMIUM CLASS)
 repetidos.html       Chamados Repetidos TNE (planilhas ONLINE e NÃO AGENDADAS)

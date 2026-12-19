@@ -132,6 +132,8 @@ const clearButton = document.getElementById("clear-button");
 // b2b.html é o mesmo Report de fila, só com os chamados B2B (Grupo criador da coluna DJ).
 const IS_B2B_PAGE = document.body?.dataset.page === "b2b";
 const IS_FILA_PAGE = document.body?.dataset.page === "fila" || IS_B2B_PAGE;
+// executor.html: quem encerrou (coluna "Usuário Executor") as TSKs concluídas e canceladas.
+const IS_EXECUTOR_PAGE = document.body?.dataset.page === "executor";
 const HAS_AGING = Boolean(document.getElementById("aging-section"));
 // Estado de cada campo de upload (ONLINE e NÃO AGENDADAS).
 const slots = Object.fromEntries(Object.keys(SOURCES).map((key) => [key, {
@@ -667,6 +669,8 @@ function analyzeSelectedSheet() {
   const fileNames = [];
   let allRows = [];
   let typeRows = [];
+  // Dados de cada linha lidos pelo cabeçalho (a posição pode mudar entre as planilhas).
+  const rowExtras = new WeakMap();
 
   for (const slot of Object.values(slots)) {
     if (slot.error) errors.push(slot.error);
@@ -702,6 +706,17 @@ function analyzeSelectedSheet() {
     }
     typeRows = typeRows.concat(slotTypeRows);
     if (scheduled) slotTypeRows.forEach((row) => scheduledRows.add(row));
+    const executorIndex = headerIndex("Usuário Executor");
+    const finishedIndex = headerIndex("Fim");
+    for (const row of slotTypeRows) {
+      rowExtras.set(row, {
+        source: label,
+        executor: executorIndex >= 0 ? String(row[executorIndex] ?? "").trim() : "",
+        finishedAt: finishedIndex >= 0 ? String(row[finishedIndex] ?? "").trim() : "",
+        site: String(row[neIdIndex] ?? "").trim() || String(row[endIdIndex] ?? "").trim(),
+        failureType: failureTypeIndex >= 0 ? failureTypeName(row[failureTypeIndex]) : ""
+      });
+    }
     // Agendadas: tipo da coluna D; não agendadas: todas as linhas. Nas duas, sem a regra DSOC da coluna DJ.
     const sourceRows = (scheduled ? slotTypeRows : rows.slice(1).filter((row) => row.some((value) => String(value ?? "").trim() !== "")))
       .filter((row) => normalizeText(row[creatorRuleIndex]) !== excludedCreatorRule);
@@ -820,6 +835,26 @@ function analyzeSelectedSheet() {
     }
   }
 
+  // Página Executor: TSKs concluídas e canceladas (mesmas linhas do report de encerradas) com o executor.
+  const executorTickets = matchingRows
+    .filter((row) => [completedStatus, normalizeText(STATUS_VALUES.cancelled)].includes(normalizeText(row[statusIndex])))
+    .map((row) => {
+      const extras = rowExtras.get(row) || {};
+      const cm = String(row[cmIndex] ?? "").trim();
+      return {
+        tsk: String(row[tskIndex] ?? "").trim(),
+        status: normalizeText(row[statusIndex]) === completedStatus ? "Concluída" : "Cancelada",
+        ...parseExecutor(extras.executor),
+        cm,
+        location: cm ? classifyTechnicianLocation(cm) : "Outros",
+        bucket: String(row[bucketIndex] ?? "").trim(),
+        site: extras.site || "",
+        failureType: extras.failureType || "",
+        finishedAt: extras.finishedAt || "",
+        source: extras.source || ""
+      };
+    });
+
   const columnIndexes = { bucketIndex, statusIndex, cmIndex, priorityIndex };
   const views = {
     completed: buildStatusBreakdown(matchingRows, STATUS_VALUES.completed, columnIndexes),
@@ -854,6 +889,7 @@ function analyzeSelectedSheet() {
         .filter(({ total }) => total)
     ])),
     backlogTickets,
+    executorTickets,
     statusCounts,
     scheduledStatusCounts,
     unknownStatuses,
@@ -1195,6 +1231,13 @@ function renderBacklogByState(analysis) {
 }
 
 function renderAnalysis(fullAnalysis) {
+  if (IS_EXECUTOR_PAGE) {
+    renderExecutors(fullAnalysis);
+    results.classList.remove("hidden");
+    clearButton.classList.remove("hidden");
+    clearButton.classList.add("inline-flex");
+    return;
+  }
   if (IS_FILA_PAGE) {
     renderBacklogAging(fullAnalysis);
     results.classList.remove("hidden");
@@ -2683,7 +2726,8 @@ function clearAnalysis() {
   clearButton.classList.add("hidden");
   clearButton.classList.remove("inline-flex");
   hideFeedback();
-  if (IS_FILA_PAGE) return;
+  currentExecutors = new Set();
+  if (IS_FILA_PAGE || IS_EXECUTOR_PAGE) return;
   // Campos manuais desativados em backlog.html:
   // document.getElementById("entrants-input").value = "";
   // document.getElementById("backlog-input").value = "";
@@ -2916,6 +2960,216 @@ document.getElementById("export-aging-failures-button")?.addEventListener("click
 document.getElementById("copy-aging-failures-button")?.addEventListener("click", copyAgingFailuresImage);
 document.getElementById("copy-aging-report-button")?.addEventListener("click", copyBacklogAgingImage);
 clearButton.addEventListener("click", () => clearAnalysis());
+
+// ===== Página Executor (executor.html) =====
+// "TLP-T3749379-BRUNO SERPA RIBEIRO(T3749379)" → nome e matrícula; "App Super APP TAIS ()" fica com o nome.
+const EXECUTOR_EMPTY = "Sem executor";
+function parseExecutor(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return { executor: EXECUTOR_EMPTY, registration: "", executorRaw: "" };
+  const match = raw.match(/^(?:[A-Z]+-)?(T\d+)-(.+?)\s*(?:\((T\d+)?\))?\s*$/i);
+  if (match) return { executor: match[2].trim(), registration: (match[3] || match[1]).toUpperCase(), executorRaw: raw };
+  return { executor: raw.replace(/\s*\(\s*\)\s*$/, "").trim() || EXECUTOR_EMPTY, registration: "", executorRaw: raw };
+}
+// Executores escolhidos na tabela (vazio = todos); Ctrl/Cmd + clique junta mais de um.
+let currentExecutors = new Set();
+// Filtro de status da lista: "all", "Concluída" ou "Cancelada".
+let currentExecutorStatus = "all";
+let executorSearch = "";
+
+function executorRows(tickets) {
+  const byExecutor = new Map();
+  for (const ticket of tickets) {
+    if (!byExecutor.has(ticket.executor)) byExecutor.set(ticket.executor, { executor: ticket.executor, registration: ticket.registration, completed: 0, cancelled: 0, total: 0 });
+    const row = byExecutor.get(ticket.executor);
+    row[ticket.status === "Concluída" ? "completed" : "cancelled"] += 1;
+    row.total += 1;
+    if (!row.registration && ticket.registration) row.registration = ticket.registration;
+  }
+  return [...byExecutor.values()].sort((left, right) =>
+    (left.executor === EXECUTOR_EMPTY) - (right.executor === EXECUTOR_EMPTY)
+    || right.completed - left.completed || right.total - left.total || left.executor.localeCompare(right.executor, "pt-BR"));
+}
+
+// TSKs da lista: executores escolhidos e status do filtro.
+function executorListTickets(analysis) {
+  return analysis.executorTickets
+    .filter((ticket) => !currentExecutors.size || currentExecutors.has(ticket.executor))
+    .filter((ticket) => currentExecutorStatus === "all" || ticket.status === currentExecutorStatus);
+}
+
+function renderExecutors(analysis) {
+  const make = (tag, className, text) => {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined) node.textContent = text;
+    return node;
+  };
+  const fmt = (value) => value.toLocaleString("pt-BR");
+  const allRows = executorRows(analysis.executorTickets);
+  currentExecutors = new Set([...currentExecutors].filter((name) => allRows.some((row) => row.executor === name)));
+  const search = normalizeText(executorSearch);
+  const rows = search ? allRows.filter((row) => normalizeText(`${row.executor} ${row.registration}`).includes(search)) : allRows;
+  const completed = analysis.executorTickets.filter((ticket) => ticket.status === "Concluída").length;
+  document.getElementById("executor-completed-count").textContent = fmt(completed);
+  document.getElementById("executor-summary").textContent =
+    `TSKs concluídas e ${fmt(analysis.executorTickets.length - completed)} canceladas, por ${fmt(allRows.filter((row) => row.executor !== EXECUTOR_EMPTY).length)} executores (coluna Usuário Executor).`;
+
+  const body = document.getElementById("executor-rows");
+  const foot = document.getElementById("executor-foot");
+  const max = Math.max(1, ...rows.map((row) => row.total));
+  if (!rows.length) {
+    const row = make("tr");
+    const cell = make("td", "px-5 py-6 text-center text-sm text-[color:var(--muted)]", search ? "Nenhum executor com esse nome." : "Nenhuma TSK concluída ou cancelada nas planilhas.");
+    cell.colSpan = 6;
+    row.append(cell);
+    body.replaceChildren(row);
+  } else {
+    body.replaceChildren(...rows.map((item) => {
+      const selected = currentExecutors.has(item.executor);
+      const row = make("tr", `cursor-pointer select-none transition focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--ring)] ${selected ? "bg-[color:var(--green-soft)]" : "hover:bg-[color:var(--hover)]"}`);
+      row.dataset.executor = item.executor;
+      row.tabIndex = 0;
+      row.setAttribute("aria-pressed", String(selected));
+      row.title = "Clique para ver as TSKs deste executor; Ctrl/Cmd + clique para juntar mais de um";
+      const name = make("td", `truncate px-3 py-2.5 sm:pl-5 ${selected ? "font-semibold text-[color:var(--green)]" : item.executor === EXECUTOR_EMPTY ? "text-[color:var(--muted)]" : "text-[color:var(--ink-2)]"}`, item.executor);
+      name.title = item.executor;
+      if (selected) name.style.boxShadow = "inset 3px 0 0 var(--green)";
+      const barCell = make("td", "hidden px-3 py-2.5 md:table-cell");
+      const bar = make("div", "h-2 rounded-sm bg-[color:var(--green-solid)] opacity-70");
+      bar.style.width = `${Math.max(2, Math.round((item.total / max) * 100))}%`;
+      barCell.append(bar);
+      row.append(
+        name,
+        make("td", "tabular truncate px-3 py-2.5 text-[color:var(--ink-4)]", item.registration || "–"),
+        barCell,
+        make("td", `tabular px-3 py-2.5 text-right font-semibold ${item.completed ? "text-[color:var(--green)]" : "text-[color:var(--faint)]"}`, item.completed ? fmt(item.completed) : "–"),
+        make("td", `tabular px-3 py-2.5 text-right font-semibold ${item.cancelled ? "text-[color:var(--orange)]" : "text-[color:var(--faint)]"}`, item.cancelled ? fmt(item.cancelled) : "–"),
+        make("td", "tabular px-3 py-2.5 text-right font-semibold text-[color:var(--ink)] sm:pr-5", fmt(item.total))
+      );
+      return row;
+    }));
+  }
+  const sum = (key) => rows.reduce((total, row) => total + row[key], 0);
+  const total = make("tr");
+  const label = make("th", "px-3 py-2.5 text-[color:var(--ink)] sm:pl-5", search ? "Total (busca)" : "Total");
+  label.scope = "row";
+  total.append(label, make("td", ""), make("td", "hidden md:table-cell"),
+    make("td", "tabular px-3 py-2.5 text-right text-[color:var(--green)]", fmt(sum("completed"))),
+    make("td", "tabular px-3 py-2.5 text-right text-[color:var(--orange)]", fmt(sum("cancelled"))),
+    make("td", "tabular px-3 py-2.5 text-right text-[color:var(--ink)] sm:pr-5", fmt(sum("total"))));
+  foot.replaceChildren(total);
+
+  for (const button of document.querySelectorAll("[data-executor-status]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.executorStatus === currentExecutorStatus));
+  }
+  const tickets = executorListTickets(analysis);
+  const who = currentExecutors.size ? [...currentExecutors].join(", ") : "todos os executores";
+  const statusText = { all: "concluídas e canceladas", "Concluída": "concluídas", "Cancelada": "canceladas" }[currentExecutorStatus];
+  document.getElementById("executor-list-description").textContent =
+    `${fmt(tickets.length)} TSKs ${statusText} de ${who}.${currentExecutors.size ? " Clique de novo no executor para ver todos." : " Clique num executor para filtrar (Ctrl/Cmd + clique para mais de um)."}`;
+  const listBody = document.getElementById("executor-ticket-rows");
+  if (!tickets.length) {
+    const row = make("tr");
+    const cell = make("td", "px-5 py-6 text-center text-sm text-[color:var(--muted)]", "Nenhuma TSK com esses filtros.");
+    cell.colSpan = 8;
+    row.append(cell);
+    listBody.replaceChildren(row);
+    return;
+  }
+  const textCell = (text, className, title = text) => {
+    const cell = make("td", `truncate px-3 py-2.5 ${className}`, text || "–");
+    if (title) cell.title = title;
+    return cell;
+  };
+  listBody.replaceChildren(...tickets.map((ticket) => {
+    const row = make("tr", "hover:bg-[color:var(--hover)]");
+    row.append(
+      textCell(ticket.tsk, "font-semibold text-[color:var(--ink)] sm:pl-5"),
+      textCell(ticket.executor, "text-[color:var(--ink-2)]", ticket.executorRaw || ticket.executor),
+      textCell(ticket.status, `font-semibold ${ticket.status === "Concluída" ? "text-[color:var(--green)]" : "text-[color:var(--orange)]"}`),
+      textCell(ticket.site, "text-[color:var(--ink-2)]"),
+      textCell(ticket.location, "hidden text-[color:var(--ink-4)] md:table-cell"),
+      textCell(ticket.cm, "hidden text-[color:var(--ink-4)] lg:table-cell", [ticket.cm, ticket.bucket].filter(Boolean).join(" · ")),
+      textCell(ticket.failureType, "hidden text-[color:var(--ink-2)] lg:table-cell"),
+      textCell(ticket.finishedAt.replace(/^(\d{1,2}\/\d{1,2})\/\d{2,4}\s+(\d{1,2}:\d{2}).*$/, "$1 $2"), "tabular text-[color:var(--ink-4)] sm:pr-5", ticket.finishedAt)
+    );
+    return row;
+  }));
+}
+
+// Planilha: aba "Executores" (contagem) e aba "TSKs" (a lista da tela, com os filtros).
+function exportExecutors() {
+  if (!currentAnalysis) return;
+  if (!window.XLSX?.utils?.book_new || !window.XLSX?.writeFile) {
+    showFeedback("Não foi possível criar a planilha Excel. Verifique sua conexão e recarregue a página.");
+    return;
+  }
+  const rows = executorRows(currentAnalysis.executorTickets);
+  const tickets = executorListTickets(currentAnalysis);
+  const workbook = XLSX.utils.book_new();
+  const summary = XLSX.utils.aoa_to_sheet([
+    ["Executor", "Matrícula", "Concluídas", "Canceladas", "Total"],
+    ...rows.map((row) => [row.executor, row.registration, row.completed, row.cancelled, row.total]),
+    ["Total Geral", "", ...["completed", "cancelled", "total"].map((key) => rows.reduce((total, row) => total + row[key], 0))]
+  ]);
+  summary["!cols"] = [40, 12, 12, 12, 10].map((wch) => ({ wch }));
+  summary["!autofilter"] = { ref: `A1:E${rows.length + 1}` };
+  const list = XLSX.utils.aoa_to_sheet([
+    ["TSK", "Executor", "Matrícula", "Usuário Executor (planilha)", "Status", "NE ID", "Estado", "CM", "Bucket", "Tipo da falha", "Fim", "Planilha"],
+    ...tickets.map((ticket) => [ticket.tsk, ticket.executor, ticket.registration, ticket.executorRaw, ticket.status, ticket.site, ticket.location, ticket.cm, ticket.bucket, ticket.failureType, ticket.finishedAt, ticket.source])
+  ]);
+  list["!cols"] = [16, 36, 12, 48, 12, 16, 18, 24, 36, 24, 20, 12].map((wch) => ({ wch }));
+  list["!autofilter"] = { ref: `A1:L${tickets.length + 1}` };
+  XLSX.utils.book_append_sheet(workbook, summary, "Executores");
+  XLSX.utils.book_append_sheet(workbook, list, "TSKs");
+  const who = currentExecutors.size === 1 ? `-${normalizeText([...currentExecutors][0]).replace(/\s+/g, "-")}` : currentExecutors.size > 1 ? `-${currentExecutors.size}-executores` : "";
+  XLSX.writeFile(workbook, `executores${who}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  showFeedback(`Executores exportados: ${tickets.length.toLocaleString("pt-BR")} TSKs.`, "success");
+}
+
+function selectExecutor(name, additive) {
+  if (additive) {
+    if (currentExecutors.has(name)) currentExecutors.delete(name);
+    else currentExecutors.add(name);
+  } else {
+    currentExecutors = currentExecutors.size === 1 && currentExecutors.has(name) ? new Set() : new Set([name]);
+  }
+  if (!currentAnalysis) return;
+  renderExecutors(currentAnalysis);
+  document.querySelector(`#executor-rows [data-executor="${CSS.escape(name)}"]`)?.focus({ preventScroll: true });
+}
+const executorTableRows = document.getElementById("executor-rows");
+executorTableRows?.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-executor]");
+  if (!row || Date.now() - agingContextToggleAt < 600) return;
+  selectExecutor(row.dataset.executor, event.ctrlKey || event.metaKey);
+});
+// Ctrl + clique no Mac chega como menu de contexto (ver agingContextToggleAt).
+executorTableRows?.addEventListener("contextmenu", (event) => {
+  const row = event.target.closest("[data-executor]");
+  if (!row || !event.ctrlKey) return;
+  event.preventDefault();
+  agingContextToggleAt = Date.now();
+  selectExecutor(row.dataset.executor, true);
+});
+executorTableRows?.addEventListener("keydown", (event) => {
+  const row = event.target.closest("[data-executor]");
+  if (!row || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  selectExecutor(row.dataset.executor, event.ctrlKey || event.metaKey);
+});
+for (const button of document.querySelectorAll("[data-executor-status]")) {
+  button.addEventListener("click", () => {
+    currentExecutorStatus = button.dataset.executorStatus;
+    if (currentAnalysis) renderExecutors(currentAnalysis);
+  });
+}
+document.getElementById("executor-search")?.addEventListener("input", (event) => {
+  executorSearch = event.target.value;
+  if (currentAnalysis) renderExecutors(currentAnalysis);
+});
+document.getElementById("export-executors-button")?.addEventListener("click", exportExecutors);
 // Planilhas guardadas na sessão: a ONLINE pode vir da Análise de técnicos ou dos Chamados repetidos;
 // a NÃO AGENDADAS, dos Chamados repetidos.
 for (const slot of Object.values(slots)) {

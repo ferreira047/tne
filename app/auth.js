@@ -10,12 +10,19 @@ const AUTH_DEFAULT_PAGE = 'index.html';
 const AUTH_PROFILES = {
   genesis: { pages: ['genesis.html'] }
 };
+// Páginas liberadas só para alguns logins (os demais nem veem o botão).
+// A página Executor só lê as planilhas anexadas no navegador; a trava aqui é de tela.
+const AUTH_PAGE_USERS = {
+  'executor.html': ['brunoserpa1@tlp.com', 'gabriel.ferreira@tlpservicos.com']
+};
 
 function allowedPages(session) {
   return AUTH_PROFILES[session?.perfil]?.pages || null;
 }
 
 function canOpenPage(session, page) {
+  const users = AUTH_PAGE_USERS[page];
+  if (users && !users.includes(String(session?.usuario || '').toLowerCase())) return false;
   const pages = allowedPages(session);
   return !pages || pages.includes(page);
 }
@@ -118,7 +125,7 @@ function pageAfterLogin() {
   document.addEventListener('DOMContentLoaded', () => {
     // Esconde os links para páginas que o perfil não abre; com uma página só, some a navegação.
     const nav = document.querySelector('nav[aria-label="Páginas"]');
-    if (nav && allowedPages(session)) {
+    if (nav) {
       const links = [...nav.querySelectorAll('a[href]')];
       for (const link of links) {
         if (!canOpenPage(session, link.getAttribute('href'))) link.remove();

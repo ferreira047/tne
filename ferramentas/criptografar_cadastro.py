@@ -11,13 +11,18 @@ Usuários do perfil Genesis (USUARIOS_GENESIS) só entram no Report Genesis
 marca de verificação.
 
 Admins com senha própria (ADMINS_EXTRA) têm o mesmo acesso dos admins de
-USUARIOS, mas outra senha.
+USUARIOS, mas outra senha (a mesma para todos da lista).
+
+ADMINS_SENHA_PROPRIA: mesmo acesso dos admins, cada um com a sua senha. Para
+incluir um deles sem mexer nos demais, use --adicionar <usuário>.
 
 Uso (na pasta do projeto):
   pip install cryptography
   python ferramentas/criptografar_cadastro.py                 # tudo (precisa de privado/cadastro.js)
   python ferramentas/criptografar_cadastro.py --genesis       # só os usuários Genesis
   python ferramentas/criptografar_cadastro.py --admins-extra  # só os ADMINS_EXTRA
+  python ferramentas/criptografar_cadastro.py --adicionar gabriel.ferreira@tlpservicos.com
+      # inclui ou troca a senha de um usuário de ADMINS_SENHA_PROPRIA; o resto fica igual
 As senhas são pedidas no terminal (ou lidas de REPORT_SENHA, REPORT_SENHA_GENESIS
 e REPORT_SENHA_EXTRA). Com --genesis ou --admins-extra o cadastro e os demais
 usuários de app/cadastro.enc.js ficam como estão; --admins-extra pede a senha
@@ -41,6 +46,9 @@ from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 USUARIOS = ["adminTne", "adminTmg", "admin047"]
 ADMINS_EXTRA = ["brunoserpa1@tlp.com", "ralph1@tlp.com"]  # mesmo acesso dos admins, senha própria
 USUARIOS_GENESIS = ["cristina@tlp.com"]  # perfil que só acessa o Report Genesis
+# Mesmo acesso dos admins, cada um com a própria senha (inclua com --adicionar).
+# Quem abre a página Executor fica em AUTH_PAGE_USERS, em app/auth.js.
+ADMINS_SENHA_PROPRIA = ["gabriel.ferreira@tlpservicos.com"]
 ITERACOES = 600_000
 # ==========================
 
@@ -111,8 +119,11 @@ def entrada_admin(usuario: str, senha: str, chave_dados: bytes, extra: bool = Fa
     return entrada
 
 
-def abrir_chave_dados(pacote: dict, senha: str) -> bytes:
-    for usuario in USUARIOS:
+def abrir_chave_dados(pacote: dict, senha: str, qualquer_admin: bool = False) -> bytes:
+    # qualquer_admin: aceita a senha de qualquer admin do arquivo (USUARIOS, extra ou senha própria).
+    nomes = [nome for nome, entrada in pacote["usuarios"].items() if not entrada.get("perfil")] \
+        if qualquer_admin else USUARIOS
+    for usuario in nomes:
         entrada = pacote["usuarios"].get(usuario.lower())
         if not entrada or entrada.get("perfil"):
             continue
@@ -123,6 +134,23 @@ def abrir_chave_dados(pacote: dict, senha: str) -> bytes:
         except Exception:
             continue
     raise SystemExit("Senha dos admins não confere com app/cadastro.enc.js.")
+
+
+def adicionar(usuario: str) -> None:
+    nome = usuario.strip().lower()
+    if nome not in [u.lower() for u in ADMINS_SENHA_PROPRIA]:
+        raise SystemExit(f"{usuario} não está em ADMINS_SENHA_PROPRIA. Inclua o login na lista primeiro.")
+    pacote = ler_pacote_atual()
+    chave_dados = abrir_chave_dados(pacote, pedir_senha("REPORT_SENHA", "Senha de um admin atual (para abrir o cadastro): "),
+                                    qualquer_admin=True)
+    senha = pedir_senha("REPORT_SENHA_NOVO", f"Senha nova de {nome}: ")
+    if not os.environ.get("REPORT_SENHA_NOVO") and getpass.getpass("Repita a senha nova: ") != senha:
+        raise SystemExit("As senhas não conferem.")
+    entrada = entrada_admin(nome, senha, chave_dados)
+    entrada["grupo"] = "senha-propria"  # só marca a origem; o site trata como admin
+    pacote["usuarios"][nome] = entrada
+    gravar(pacote)
+    print(f"{nome} gravado em {DESTINO} (demais usuários sem mudança)")
 
 
 def so_admins_extra() -> None:
@@ -158,10 +186,17 @@ def main() -> None:
     if "--admins-extra" in sys.argv[1:]:
         so_admins_extra()
         return
+    if "--adicionar" in sys.argv[1:]:
+        posicao = sys.argv.index("--adicionar")
+        if posicao + 1 >= len(sys.argv):
+            raise SystemExit("Uso: --adicionar <usuário>")
+        adicionar(sys.argv[posicao + 1])
+        return
     linhas = ler_cadastro()
     senha = pedir_senha("REPORT_SENHA", "Senha dos usuários: ")
     senha_extra = pedir_senha("REPORT_SENHA_EXTRA", "Senha dos ADMINS_EXTRA: ") if ADMINS_EXTRA else ""
     senha_genesis = pedir_senha("REPORT_SENHA_GENESIS", "Senha do perfil Genesis: ") if USUARIOS_GENESIS else ""
+    senhas_proprias = {usuario: getpass.getpass(f"Senha de {usuario}: ") for usuario in ADMINS_SENHA_PROPRIA}
 
     chave_dados = AESGCM.generate_key(bit_length=256)
     iv_dados = os.urandom(12)
@@ -174,6 +209,10 @@ def main() -> None:
         usuarios[usuario.lower()] = entrada_admin(usuario, senha_extra, chave_dados, extra=True)
     if USUARIOS_GENESIS:
         usuarios.update(entradas_genesis(senha_genesis))
+    for usuario, senha_propria in senhas_proprias.items():
+        if not senha_propria:
+            raise SystemExit(f"Senha vazia para {usuario}.")
+        usuarios[usuario.lower()] = {**entrada_admin(usuario, senha_propria, chave_dados), "grupo": "senha-propria"}
 
     pacote = {"versao": 1, "iteracoes": ITERACOES, "usuarios": usuarios,
               "iv": _b64(iv_dados), "dados": _b64(dados)}

@@ -38,6 +38,12 @@ const CADASTRO_CRIPTOGRAFADO = {
       "salt": "90ZpYnk/7bXwI8iLXzb7eQ==",
       "iv": "wustNU6zlzpcznkI",
       "chave": "3ZSDaQgBkouUVVkD66z3og0rkkXi/DY="
+    },
+    "gabriel.ferreira@tlpservicos.com": {
+      "salt": "bJ7Pp/YT7ITZ/CICxDgv1A==",
+      "iv": "uNvjXME9OxRPQIh4",
+      "chave": "KCcClZrq1Kz2ZsZjEvxYiAH+eO2589V/1irTrH7H0Eg7sVCwyG8Tui4b73MH2a3R",
+      "grupo": "senha-propria"
     }
   },
   "iv": "R0b5SXGu9FaS5CZ3",
