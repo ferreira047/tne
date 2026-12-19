@@ -844,7 +844,7 @@ function analyzeSelectedSheet() {
       return {
         tsk: String(row[tskIndex] ?? "").trim(),
         status: normalizeText(row[statusIndex]) === completedStatus ? "Concluída" : "Cancelada",
-        ...parseExecutor(extras.executor),
+        ...executorOf(extras.executor, normalizeText(row[statusIndex]) === completedStatus),
         cm,
         location: cm ? classifyTechnicianLocation(cm) : "Outros",
         bucket: String(row[bucketIndex] ?? "").trim(),
@@ -2964,6 +2964,13 @@ clearButton.addEventListener("click", () => clearAnalysis());
 // ===== Página Executor (executor.html) =====
 // "TLP-T3749379-BRUNO SERPA RIBEIRO(T3749379)" → nome e matrícula; "App Super APP TAIS ()" fica com o nome.
 const EXECUTOR_EMPTY = "Sem executor";
+// TSK cancelada sem Usuário Executor (o cancelamento não grava executor): aparece como "Cancelada".
+const EXECUTOR_CANCELLED = "Cancelada";
+const isExecutorPlaceholder = (name) => name === EXECUTOR_EMPTY || name === EXECUTOR_CANCELLED;
+function executorOf(value, completed) {
+  const parsed = parseExecutor(value);
+  return !completed && parsed.executor === EXECUTOR_EMPTY ? { ...parsed, executor: EXECUTOR_CANCELLED } : parsed;
+}
 function parseExecutor(value) {
   const raw = String(value ?? "").trim();
   if (!raw) return { executor: EXECUTOR_EMPTY, registration: "", executorRaw: "" };
@@ -2987,7 +2994,7 @@ function executorRows(tickets) {
     if (!row.registration && ticket.registration) row.registration = ticket.registration;
   }
   return [...byExecutor.values()].sort((left, right) =>
-    (left.executor === EXECUTOR_EMPTY) - (right.executor === EXECUTOR_EMPTY)
+    isExecutorPlaceholder(left.executor) - isExecutorPlaceholder(right.executor)
     || right.completed - left.completed || right.total - left.total || left.executor.localeCompare(right.executor, "pt-BR"));
 }
 
@@ -3013,7 +3020,7 @@ function renderExecutors(analysis) {
   const completed = analysis.executorTickets.filter((ticket) => ticket.status === "Concluída").length;
   document.getElementById("executor-completed-count").textContent = fmt(completed);
   document.getElementById("executor-summary").textContent =
-    `TSKs concluídas e ${fmt(analysis.executorTickets.length - completed)} canceladas, por ${fmt(allRows.filter((row) => row.executor !== EXECUTOR_EMPTY).length)} executores (coluna Usuário Executor).`;
+    `TSKs concluídas e ${fmt(analysis.executorTickets.length - completed)} canceladas, por ${fmt(allRows.filter((row) => !isExecutorPlaceholder(row.executor)).length)} executores (coluna Usuário Executor).`;
 
   const body = document.getElementById("executor-rows");
   const foot = document.getElementById("executor-foot");
@@ -3032,7 +3039,7 @@ function renderExecutors(analysis) {
       row.tabIndex = 0;
       row.setAttribute("aria-pressed", String(selected));
       row.title = "Clique para ver as TSKs deste executor; Ctrl/Cmd + clique para juntar mais de um";
-      const name = make("td", `truncate px-3 py-2.5 sm:pl-5 ${selected ? "font-semibold text-[color:var(--green)]" : item.executor === EXECUTOR_EMPTY ? "text-[color:var(--muted)]" : "text-[color:var(--ink-2)]"}`, item.executor);
+      const name = make("td", `truncate px-3 py-2.5 sm:pl-5 ${selected ? "font-semibold text-[color:var(--green)]" : isExecutorPlaceholder(item.executor) ? "text-[color:var(--muted)]" : "text-[color:var(--ink-2)]"}`, item.executor);
       name.title = item.executor;
       if (selected) name.style.boxShadow = "inset 3px 0 0 var(--green)";
       const barCell = make("td", "hidden px-3 py-2.5 md:table-cell");
